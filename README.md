@@ -44,7 +44,7 @@ Open <http://localhost:8080>. Click the view to capture the mouse.
 | Space / Q | up / down |
 | Shift | move fast |
 | Left click | break the block in the crosshair |
-| Right click | place the selected block |
+| Right click | place the selected block, or use the block in the crosshair (Shift: always place) |
 | 1–9, mouse wheel | choose a block |
 | Esc | release the mouse |
 
@@ -126,8 +126,8 @@ fresh state; a mod that keeps crashing is switched off.
 | `rve-voxel` | Chunks, block registry, greedy mesher with ambient occlusion, terrain generator, ray casting. |
 | `rve-sim` | The simulation: ECS world, chunk streaming, mod host. Platform-independent. |
 | `rve-mod` | SDK for writing mods. |
-| `rve-mod-wasmi` | Runs mods natively in an interpreter, with CPU and memory limits. Used by tests; intended for a server. |
-| `rve-sim-web` | Hosts the simulation in a Web Worker; runs mods on the browser's WebAssembly engine. |
+| `rve-mod-wasmi` | The mod runtime: an interpreter with CPU and memory limits, used natively and in the browser. |
+| `rve-sim-web` | Hosts the simulation in a Web Worker. |
 | `rve-client-web` | Main thread: renderer, input, events for the page. |
 | `mods/*` | Example mods. |
 | `xtask` | `cargo xtask build`, `cargo xtask serve`. |
@@ -159,7 +159,7 @@ struct Midas {
 }
 
 impl Mod for Midas {
-    fn init(&mut self, host: &mut Host) {
+    fn start(&mut self, host: &mut Host, _reason: StartReason) {
         self.gold = host.register_block(BlockDef::new("midas:gold", [240, 200, 60])).unwrap();
         host.subscribe(Topics::BLOCKS);
     }
@@ -172,8 +172,18 @@ impl Mod for Midas {
     }
 }
 
-rve_mod::export!(Midas);
+rve_mod::export! {
+    mod: Midas,
+    id: "midas",
+    name: "Midas",
+    description: "Everything a player places turns to gold.",
+    permissions: "blocks world",
+}
 ```
+
+`export!` embeds a manifest in the module: the mod's id, which is also the
+namespace of its blocks, and the permissions it asks for. The engine reads
+it before running any of the mod's code.
 
 A crate placed under `mods/` is built and bundled by `cargo xtask build`.
 To build one by hand:
@@ -183,32 +193,45 @@ cargo build -p midas --release --target wasm32-unknown-unknown
 ```
 
 Drop the resulting `.wasm` file onto the running page to load it. Dropping a
-file with the same name again replaces the running mod, so the edit–build–
-drop loop never restarts the world.
+module whose id is already running replaces that mod, so the edit–build–drop
+loop never restarts the world.
 
-What a mod can do today:
+What a mod can do:
 
-| | |
-|---|---|
-| Events | `init`, `tick`, `block_changed`, `entity_expired`, `player_joined`, `player_left` |
-| Read | `block`, `block_id`, `surface_height`, `players` |
-| Change | `register_block`, `set_block`, `spawn`, `announce`, `log` |
+| | | permission |
+|---|---|---|
+| Events | `start`, `tick`, `timer`, `block_changed`, `block_used`, `entity_expired`, `player_joined`, `player_left`, `message`, `device_call` | |
+| Read the world | `block`, `block_id`, `block_info`, `surface_height` | |
+| Choose events | `subscribe`, `watch` (block types), `after` (timers), `listen` (topics) | |
+| Log | `log`, `warn`, `error` | |
+| Define blocks | `register_block`, including blocks players can use | `blocks` |
+| Change the world | `set_block` | `world` |
+| Spawn entities | `spawn` | `entities` |
+| Talk to players | `announce` | `chat` |
+| See players | `players`, join and leave events | `players` |
+| Keep data | `load`, `save`: survives crashes and reloads | `storage` |
+| Talk to other mods | `publish` | `messages` |
+| Offer devices | `register_device`: blocks with methods that in-game computers can call | `devices` |
 
 Things to know:
 
-- A mod's state is created with `Default` when it loads and is lost when it
-  is reloaded or restarted after a crash.
+- A handler is a transaction. If it panics or runs out of its execution
+  budget, nothing it queued happens (except its log lines), and the mod is
+  restarted.
+- A mod's own state is created with `Default` when it starts and is lost
+  when it is reloaded or restarted. What must survive goes in storage.
 - Reads show the world as it was when the tick's mod phase began. Changes
-  take effect after all mods have run. (`register_block` is the exception:
-  it is immediate.)
+  take effect after all mods have run.
+- Anything a mod tries without the permission for it is refused and
+  reported once in the log.
 - Mods have no clock and no randomness of their own. `rve_mod::Rng` is a
   seedable generator; given the same events, a mod behaves the same way.
-- Handlers must return promptly. See the first item under Known limits.
 
-`mods/fireworks` and `mods/tnt` are short, complete examples. Mods do not
-have to be written in Rust: the binary interface is three exports and three
-imports, documented in `crates/rve-protocol/src/modabi.rs`, and the test
-suite includes a mod written by hand in WebAssembly text.
+**[docs/mod-api.md](docs/mod-api.md) is the full reference**: every event,
+command and call, the manifest, limits, and the binary interface for mods
+not written in Rust (one custom section, three exports, three imports; the
+test suite includes a mod written by hand in WebAssembly text).
+`mods/fireworks` and `mods/tnt` are short, complete examples.
 
 ## Testing
 
@@ -234,12 +257,11 @@ The browser crates have no automated tests yet.
 
 ## Known limits
 
-- **A mod that loops forever freezes the simulation in the browser.** The
-  native runtime meters execution and stops it; the browser's engine cannot
-  be interrupted from the same thread. The fix is to run mods in their own
-  workers or to instrument them with fuel on load.
-- **Nothing is saved.** Edited chunks are kept in memory while the page is
-  open and lost on reload.
+- **Mods are interpreted.** That is what lets the engine meter them and
+  stop one that loops, in the browser too, but it is slower than compiled
+  WebAssembly and adds about 2 MB to the simulation's module.
+- **Nothing is saved.** Edited chunks and mods' storage are kept in memory
+  while the page is open and lost on reload.
 - **No collision for the player.** The camera flies. Movement is driven by
   the client; the simulation only records where the player is.
 - **Single player.** The protocol and the simulation are written for several
@@ -247,8 +269,10 @@ The browser crates have no automated tests yet.
 - **Blocks are flat-coloured, opaque cubes.** No textures, no transparency
   (water is drawn solid), no lighting beyond a fixed sun and ambient
   occlusion.
-- **Mods are fully trusted with the world.** There are no permissions, and
-  the only quotas are on entities and on output per handler.
+- **Nobody approves a mod's permissions.** A mod gets what its manifest asks
+  for unless the embedder's policy says otherwise; the page shows them but
+  does not ask.
 - **Terrain generation and meshing share the simulation's worker.** They are
   separate actors so they can move to a worker pool, but that is not done.
-- **The mod interface is version 1 and will change.**
+- **The mod interface is version 2 and will change.** `docs/mod-api.md`
+  says what can change without a new version number.

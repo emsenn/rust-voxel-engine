@@ -41,7 +41,8 @@ impl Engine {
     /// Starts rendering to `canvas` and talking to the simulation `worker`.
     ///
     /// `on_event(kind, detail)` is called with things the page may want to
-    /// show: `"registry"`, `"select"`, `"log"`, `"announce"`, `"mod"` and
+    /// show: `"registry"`, `"select"`, `"log"`, `"announce"`, `"mod"` (a
+    /// mod's `id`, its `state` and, once loaded, what its manifest says) and
     /// `"stats"`.
     pub async fn start(
         canvas: HtmlCanvasElement,
@@ -77,14 +78,15 @@ impl Engine {
         Ok(Engine { app })
     }
 
-    /// Loads a mod from the bytes of its `.wasm` file, replacing a loaded
-    /// mod of the same name.
-    pub fn load_mod(&self, name: String, wasm: Vec<u8>) {
-        self.app.borrow().send(ClientToSim::LoadMod { name, wasm: Bytes(wasm) });
+    /// Loads a mod from the bytes of its `.wasm` file. The mod's id comes
+    /// from the manifest inside; a running mod with the same id is replaced.
+    /// The outcome arrives as a `"mod"` event.
+    pub fn load_mod(&self, wasm: Vec<u8>) {
+        self.app.borrow().send(ClientToSim::LoadMod { wasm: Bytes(wasm) });
     }
 
-    pub fn unload_mod(&self, name: String) {
-        self.app.borrow().send(ClientToSim::UnloadMod { name });
+    pub fn unload_mod(&self, id: String) {
+        self.app.borrow().send(ClientToSim::UnloadMod { id });
     }
 
     /// Chooses the hotbar slot that right-click places.
@@ -233,14 +235,25 @@ impl App {
             SimToClient::Announce { source, text } => {
                 self.emit("announce", &object(&[("source", source.into()), ("text", text.into())]));
             }
-            SimToClient::ModStatus { name, status } => {
+            SimToClient::ModStatus { id, status } => {
+                let mut fields = vec![("id", JsValue::from(id))];
                 let (state, reason) = match status {
-                    ModStatus::Loaded => ("loaded", String::new()),
+                    ModStatus::Loaded(info) => {
+                        let permissions: Array = info.permissions.iter().map(|p| JsValue::from(p.as_str())).collect();
+                        fields.extend([
+                            ("name", info.name.into()),
+                            ("version", info.version.into()),
+                            ("description", info.description.into()),
+                            ("permissions", permissions.into()),
+                        ]);
+                        ("loaded", String::new())
+                    }
                     ModStatus::Unloaded => ("unloaded", String::new()),
                     ModStatus::Restarted { reason } => ("restarted", reason),
                     ModStatus::Failed { reason } => ("failed", reason),
                 };
-                self.emit("mod", &object(&[("name", name.into()), ("state", state.into()), ("reason", reason.into())]));
+                fields.extend([("state", state.into()), ("reason", reason.into())]);
+                self.emit("mod", &object(&fields));
             }
         }
     }
@@ -263,7 +276,9 @@ impl App {
             Action::Break
         };
         let (origin, dir) = (self.camera.pos.to_array(), self.camera.forward().to_array());
-        self.send(ClientToSim::Interact { origin, dir, action });
+        // Holding shift places against a block that would otherwise be used.
+        let sneak = self.keys.contains("ShiftLeft") || self.keys.contains("ShiftRight");
+        self.send(ClientToSim::Interact { origin, dir, action, sneak });
     }
 
     fn look(&mut self, dx: f32, dy: f32) {

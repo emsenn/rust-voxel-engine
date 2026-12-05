@@ -9,11 +9,11 @@ use rve_voxel::{BlockRegistry, Chunk, ChunkPos, mesh::MeshPalette, worldgen::Gen
 
 use crate::{
     ModRuntime,
-    ecs::{
-        self, BlockChanged, BlockUsed, Blocks, ChunkMeta, Clock, EntityExpired, Inbox, Input, ModCommands, ModEvents, ModRequests,
-        Outbox, SpawnPoint, Stats, Terrain,
-    },
     devices::DeviceBus,
+    ecs::{
+        self, BlockChanged, BlockUsed, Blocks, ChunkMeta, Clock, EntityExpired, Inbox, Input, ModCommands, ModEvents,
+        ModRequests, Outbox, SpawnPoint, Stats, Terrain,
+    },
     mods::{ModHost, grant_declared},
     workers::{Mesher, MesherMsg, WorldGen, WorldGenMsg},
 };

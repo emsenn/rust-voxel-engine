@@ -192,7 +192,7 @@ struct Slot {
 }
 
 impl Slot {
-    fn name(&self) -> &str {
+    fn ident(&self) -> &str {
         &self.manifest.id
     }
 
@@ -400,7 +400,7 @@ impl ModHost {
     }
 
     fn unload(&mut self, world: &mut World, name: &str) {
-        let Some(index) = self.mods.iter().position(|slot| slot.name() == name) else { return };
+        let Some(index) = self.mods.iter().position(|slot| slot.ident() == name) else { return };
         let id = self.mods[index].id;
         self.remove(world, id, "the device's mod was unloaded");
         world
@@ -457,7 +457,7 @@ impl ModHost {
                 // failing is discarded, except for its log lines, which are
                 // how a panic message gets out.
                 (Err(error), commands) => {
-                    let source = self.mods[index].name().to_string();
+                    let source = self.mods[index].ident().to_string();
                     let mut outbox = world.resource_mut::<Outbox>();
                     for command in commands.into_iter().flatten() {
                         if let ModCommand::Log { level, text } = command {
@@ -499,11 +499,11 @@ impl ModHost {
                 _ if !permitted => {}
                 ModCommand::Subscribe(topics) => slot.topics = topics,
                 ModCommand::Log { level, text } => {
-                    let source = slot.name().to_string();
+                    let source = slot.ident().to_string();
                     world.resource_mut::<Outbox>().broadcast(SimToClient::Log { source, level, text: truncate(text) });
                 }
                 ModCommand::Announce { text } => {
-                    let source = slot.name().to_string();
+                    let source = slot.ident().to_string();
                     world.resource_mut::<Outbox>().broadcast(SimToClient::Announce { source, text: truncate(text) });
                 }
                 ModCommand::Watch { block } => {
@@ -540,8 +540,8 @@ impl ModHost {
                     if topic.is_empty() || topic.len() > MAX_TOPIC {
                         problem = Some(format!("topic names are 1 to {MAX_TOPIC} bytes"));
                     } else {
-                        let full = format!("{}:{topic}", slot.name());
-                        self.published.push((slot.name().to_string(), full, payload.0));
+                        let full = format!("{}:{topic}", slot.ident());
+                        self.published.push((slot.ident().to_string(), full, payload.0));
                     }
                 }
                 ModCommand::DeviceReply { call, result } => {
@@ -557,7 +557,7 @@ impl ModHost {
             if let Some(problem) = problem
                 && !std::mem::replace(&mut slot.limit_reported, true)
             {
-                let source = slot.name().to_string();
+                let source = slot.ident().to_string();
                 let text = format!("{problem}; from now on, requests over a limit are dropped without notice");
                 world.resource_mut::<Outbox>().broadcast(SimToClient::Log { source, level: LogLevel::Error, text });
             }
@@ -577,7 +577,7 @@ impl ModHost {
             true => format!("refused: this mod was not granted the \"{name}\" permission"),
             false => format!("refused: this needs the \"{name}\" permission; ask for it in the manifest"),
         };
-        let source = slot.name().to_string();
+        let source = slot.ident().to_string();
         world.resource_mut::<Outbox>().broadcast(SimToClient::Log { source, level: LogLevel::Error, text });
     }
 
@@ -619,11 +619,11 @@ impl ModHost {
         };
         let mut outbox = world.resource_mut::<Outbox>();
         outbox.broadcast(SimToClient::Log {
-            source: slot.name().to_string(),
+            source: slot.ident().to_string(),
             level: LogLevel::Error,
             text: truncate(format!("crashed: {error}")),
         });
-        outbox.broadcast(SimToClient::ModStatus { id: slot.name().to_string(), status });
+        outbox.broadcast(SimToClient::ModStatus { id: slot.ident().to_string(), status });
     }
 }
 

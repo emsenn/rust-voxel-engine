@@ -197,8 +197,7 @@ impl Host {
         methods: &[(&str, &str)],
     ) -> Result<(), String> {
         let methods = methods.iter().map(|(name, doc)| MethodDoc { name: (*name).into(), doc: (*doc).into() });
-        let request =
-            ModCall::RegisterDevice { block, kind: kind.into(), doc: doc.into(), methods: methods.collect() };
+        let request = ModCall::RegisterDevice { block, kind: kind.into(), doc: doc.into(), methods: methods.collect() };
         match call(&request) {
             ModReply::Ok => Ok(()),
             other => Err(failure(other)),

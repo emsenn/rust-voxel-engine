@@ -13,7 +13,7 @@ const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value));
 const radius = clamp(Number(params.get('radius') ?? 8) || 8, 2, 16);
 const seed = (Number(params.get('seed') ?? 1337) || 0) >>> 0;
 
-const mods = new Map(); // name -> { state, reason }
+const mods = new Map(); // id -> { state, reason, name, version, description, permissions }
 let engine;
 
 function fatal(message) {
@@ -74,10 +74,13 @@ const handlers = {
     el.timer = setTimeout(() => el.classList.remove('shown'), 4000);
   },
 
-  mod({ name, state, reason }) {
-    if (state === 'unloaded') mods.delete(name);
-    else mods.set(name, { state, reason });
-    if (reason) handlers.log({ source: name, level: state === 'failed' ? 'error' : 'warn', text: `${state}: ${reason}` });
+  // `id` is the mod's own name for itself, read from the manifest inside the
+  // module; "?" stands for a file that could not be read that far. A loaded
+  // mod also reports what its manifest says.
+  mod({ id, state, reason, ...manifest }) {
+    if (state === 'unloaded') mods.delete(id);
+    else mods.set(id, { ...mods.get(id), ...manifest, state, reason });
+    if (reason) handlers.log({ source: id, level: state === 'failed' ? 'error' : 'warn', text: `${state}: ${reason}` });
     renderMods();
   },
 
@@ -103,10 +106,19 @@ function renderMods() {
     list.replaceChildren(empty);
     return;
   }
-  list.replaceChildren(...[...mods].map(([name, { state, reason }]) => {
+  list.replaceChildren(...[...mods].map(([id, mod]) => {
+    const { state, reason, name = id, version, description, permissions = [] } = mod;
     const item = document.createElement('li');
     const label = document.createElement('span');
     label.textContent = name;
+    label.title = [description, `id: ${id}`, `may use: ${permissions.join(', ') || 'nothing beyond reading the world'}`]
+      .filter(Boolean).join('\n');
+    if (version) {
+      const tag = document.createElement('span');
+      tag.className = 'version';
+      tag.textContent = ` ${version}`;
+      label.append(tag);
+    }
     const badge = document.createElement('span');
     badge.className = `state ${state}`;
     badge.textContent = state;
@@ -116,17 +128,16 @@ function renderMods() {
     remove.title = `Unload ${name}`;
     remove.addEventListener('click', () => {
       // A mod that failed to load is unknown to the simulation.
-      if (state === 'failed') handlers.mod({ name, state: 'unloaded' });
-      engine.unload_mod(name);
+      if (state === 'failed') handlers.mod({ id, state: 'unloaded' });
+      engine.unload_mod(id);
     });
     item.append(label, badge, remove);
     return item;
   }));
 }
 
-async function loadMod(name, source) {
-  const bytes = new Uint8Array(await source.arrayBuffer());
-  engine.load_mod(name, bytes);
+async function loadMod(source) {
+  engine.load_mod(new Uint8Array(await source.arrayBuffer()));
 }
 
 async function loadStartupMods() {
@@ -142,7 +153,7 @@ async function loadStartupMods() {
     const name = file.replace(/\.wasm$/, '');
     if (wanted && !wanted.split(',').includes(name)) continue;
     const response = await fetch(`mods/${file}`);
-    if (response.ok) await loadMod(name, response);
+    if (response.ok) await loadMod(response);
   }
 }
 
@@ -157,7 +168,7 @@ function acceptDroppedMods() {
     depth = 0;
     show(false);
     for (const file of event.dataTransfer.files) {
-      if (file.name.endsWith('.wasm')) await loadMod(file.name.replace(/\.wasm$/, ''), file);
+      if (file.name.endsWith('.wasm')) await loadMod(file);
       else handlers.log({ source: 'page', level: 'warn', text: `${file.name} is not a .wasm file` });
     }
   });

@@ -187,9 +187,11 @@ fn a_panicking_mod_is_reported_and_restarted_with_its_storage() {
     assert!(matches!(status[1], ModStatus::Restarted { .. }));
     // The panic message reaches players even though the handler's other
     // output was discarded.
-    assert!(logs(&msgs).iter().any(|(_, level, text)| {
-        *level == LogLevel::Error && text.contains("third tick is unlucky")
-    }));
+    assert!(
+        logs(&msgs)
+            .iter()
+            .any(|(_, level, text)| { *level == LogLevel::Error && text.contains("third tick is unlucky") })
+    );
     let announcements: Vec<_> = msgs
         .iter()
         .filter_map(|m| match m {
