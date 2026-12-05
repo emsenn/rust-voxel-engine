@@ -5,6 +5,7 @@
 //! isolate and tested natively.
 
 mod chunk;
+pub mod jobs;
 pub mod mesh;
 mod raycast;
 mod registry;

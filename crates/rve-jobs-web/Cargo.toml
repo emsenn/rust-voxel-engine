@@ -1,0 +1,20 @@
+[package]
+name = "rve-jobs-web"
+description = "Browser entry point for a worker that generates and meshes terrain."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rve-voxel.workspace = true
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+console_error_panic_hook.workspace = true
+web-sys = { workspace = true, features = ["DedicatedWorkerGlobalScope", "MessageEvent", "console"] }
+
+[lints]
+workspace = true

@@ -21,24 +21,27 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    hash::{Hash, Hasher},
     sync::Arc,
 };
 
 use bevy_ecs::prelude::*;
 use rustc_hash::FxHashMap;
-use rve_machine::{Bus, Config, DeviceDoc, DeviceInfo, Machine, Power, Reply, Rom, standard_rom};
+use rve_machine::{Bus, Config, DeviceDoc, DeviceInfo, FileSystem, Machine, Power, Reply, Rom, standard_rom};
 use rve_protocol::{
     BlockId, BlockPos, Datum, LogLevel,
     calendar::Date,
     client::{ClientToSim, MachineInput, MachinePower, Screen, SimToClient},
 };
-use rve_voxel::{BlockRegistry, core, worldgen::Generator};
+use rve_voxel::{BlockRegistry, CHUNK_SIZE, ChunkPos, core, local_index, worldgen::Generator};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     app::{App, Step},
     base::{BlockChanged, BlockUsed, Blocks, ChangeCause, ClientId, ClientLeft, Clock, FromClient, Outbox, Stats},
     devices::DeviceBus,
-    terrain::Terrain,
+    store::Archive,
+    terrain::{Anchor, Anchors, ChunkRestored, Terrain},
 };
 
 /// How far a radio message carries, in blocks.
@@ -171,9 +174,29 @@ struct Body {
     viewers: Vec<ClientId>,
     /// What the viewers were last sent.
     shown: Option<(u64, MachinePower, String)>,
+    /// Fingerprint of what the world's store holds of this machine.
+    saved: Option<(u64, u64)>,
 }
 
 impl Body {
+    fn new(id: u64, kind: Kind, pos: BlockPos) -> Body {
+        Body {
+            id,
+            kind,
+            pos,
+            facing: 0,
+            inventory: BTreeMap::new(),
+            queue: VecDeque::new(),
+            ready: 0,
+            next_call: 0,
+            channels: BTreeSet::new(),
+            sent_this_tick: 0,
+            viewers: Vec::new(),
+            shown: None,
+            saved: None,
+        }
+    }
+
     fn step(&self, way: Way) -> BlockPos {
         let [x, y, z] = match way {
             Way::Forward => FACINGS[self.facing as usize].1,
@@ -207,7 +230,32 @@ pub struct Machines {
     device_calls: BTreeMap<u64, u64>,
     /// Radio messages sent this tick, heard in the next.
     airwaves: Vec<Transmission>,
+    /// Machines destroyed since the last save, whose records are to go.
+    destroyed: Vec<u64>,
+    /// The `next_id` the store holds.
+    saved_next_id: u64,
 }
+
+/// What the world's store keeps of a machine, in the record
+/// `machine/<id>`: its disk and its body. Memory is not kept; a machine
+/// that was on starts again from its disk, as after a power cut.
+#[derive(Serialize, Deserialize)]
+struct MachineRecord {
+    turtle: bool,
+    pos: BlockPos,
+    facing: u8,
+    /// By block name, which unlike a block id means the same in every
+    /// session.
+    inventory: Vec<(String, u32)>,
+    label: String,
+    on: bool,
+    disk: FileSystem,
+}
+
+const RECORDS: &str = "machine/";
+const RECORD_VERSION: u8 = 1;
+/// The record holding the id the next machine gets.
+const NEXT_ID_KEY: &str = "machines";
 
 /// Libraries and manual pages for the devices this module provides. A
 /// machine loads `/rom/lib/<kind>.lisp` for each kind of device it finds.
@@ -248,6 +296,8 @@ impl Machines {
             input: Vec::new(),
             device_calls: BTreeMap::new(),
             airwaves: Vec::new(),
+            destroyed: Vec::new(),
+            saved_next_id: 1,
         }
     }
 
@@ -295,26 +345,17 @@ impl Machines {
         self.next_id += 1;
         let mut machine = Machine::new(Config::new(id, self.rom.clone()));
         machine.boot(now, false);
-        let body = Body {
-            id,
-            kind,
-            pos,
-            facing: 0,
-            inventory: BTreeMap::new(),
-            queue: VecDeque::new(),
-            ready: 0,
-            next_call: 0,
-            channels: BTreeSet::new(),
-            sent_this_tick: 0,
-            viewers: Vec::new(),
-            shown: None,
-        };
-        self.units.insert(id, Unit { machine, body });
-        self.by_pos.insert(pos, id);
+        self.insert(machine, Body::new(id, kind, pos));
+    }
+
+    fn insert(&mut self, machine: Machine, body: Body) {
+        self.by_pos.insert(body.pos, body.id);
+        self.units.insert(body.id, Unit { machine, body });
     }
 
     fn destroy(&mut self, id: u64, outbox: &mut Outbox) {
         let Some(unit) = self.units.remove(&id) else { return };
+        self.destroyed.push(id);
         if self.by_pos.get(&unit.body.pos) == Some(&id) {
             self.by_pos.remove(&unit.body.pos);
         }
@@ -400,7 +441,129 @@ pub fn install(app: &mut App, geology: Generator) {
     app.world.init_resource::<Machines>();
     app.world.insert_resource(Geology(geology));
     app.add_systems(Step::Input, receive);
-    app.add_systems(Step::Machines, (sync, run));
+    app.add_systems(Step::Machines, (restore, adopt, sync, run, anchor, save));
+}
+
+/// Brings back the machines the world's store holds. Does something on
+/// the first tick only.
+fn restore(
+    mut archive: ResMut<Archive>,
+    mut machines: ResMut<Machines>,
+    mut blocks: ResMut<Blocks>,
+    clock: Res<Clock>,
+) {
+    if let Some(next_id) = archive.take::<u64>(NEXT_ID_KEY, RECORD_VERSION) {
+        machines.next_id = machines.next_id.max(next_id);
+        machines.saved_next_id = next_id;
+    }
+    for (id, record) in archive.take_all::<MachineRecord>(RECORDS, RECORD_VERSION) {
+        let Ok(id) = id.parse::<u64>() else { continue };
+        if machines.units.len() >= MAX_MACHINES || machines.units.contains_key(&id) {
+            continue;
+        }
+        let mut machine = Machine::new(Config::new(id, machines.rom.clone()));
+        machine.disk_mut().adopt(record.disk);
+        machine.set_label(&record.label);
+        if record.on {
+            machine.boot(clock.tick, false);
+        }
+        let kind = if record.turtle { Kind::Turtle } else { Kind::Computer };
+        let mut body = Body::new(id, kind, record.pos);
+        body.facing = record.facing % FACINGS.len() as u8;
+        for (name, count) in record.inventory {
+            if let Some(block) = blocks.named(&name) {
+                *body.inventory.entry(block).or_default() += count;
+            }
+        }
+        body.saved = Some(fingerprint(&machine, &body));
+        machines.next_id = machines.next_id.max(id + 1);
+        machines.insert(machine, body);
+    }
+}
+
+/// Makes the machines and the blocks of a chunk that came back from the
+/// store agree. They were saved together and normally do; if a save was
+/// damaged, the blocks win: a machine without its block is removed, and a
+/// machine block without a machine gets a new, empty one.
+fn adopt(
+    mut restored: MessageReader<ChunkRestored>,
+    mut machines: ResMut<Machines>,
+    mut outbox: ResMut<Outbox>,
+    terrain: Res<Terrain>,
+    clock: Res<Clock>,
+) {
+    for &ChunkRestored(chunk) in restored.read() {
+        let inside: Vec<BlockPos> = machines
+            .units
+            .values()
+            .map(|unit| unit.body.pos)
+            .filter(|pos| ChunkPos::containing(*pos) == chunk)
+            .collect();
+        for pos in inside {
+            let block = terrain.voxels.block(pos).unwrap_or(BlockId::AIR);
+            machines.reconcile(pos, block, clock.tick, &mut outbox);
+        }
+        let Some(blocks) = terrain.voxels.chunk(chunk) else { continue };
+        if !blocks.kinds().any(|block| Kind::of(block).is_some()) {
+            continue;
+        }
+        let origin = chunk.origin();
+        for (x, y, z) in
+            (0..CHUNK_SIZE).flat_map(|z| (0..CHUNK_SIZE).flat_map(move |y| (0..CHUNK_SIZE).map(move |x| (x, y, z))))
+        {
+            let block = blocks.get(local_index(x as usize, y as usize, z as usize));
+            if Kind::of(block).is_some() {
+                machines.reconcile(origin.offset(x, y, z), block, clock.tick, &mut outbox);
+            }
+        }
+    }
+}
+
+/// What decides whether a machine's record is out of date: the revision
+/// of its disk, and a hash of the rest of the record.
+fn fingerprint(machine: &Machine, body: &Body) -> (u64, u64) {
+    let mut hasher = rustc_hash::FxHasher::default();
+    (body.pos, body.facing, &body.inventory, machine.label(), *machine.power() == Power::On).hash(&mut hasher);
+    (machine.disk().revision(), hasher.finish())
+}
+
+/// Writes the machines that changed to the world's store.
+fn save(mut archive: ResMut<Archive>, mut machines: ResMut<Machines>, blocks: Res<Blocks>) {
+    if !archive.due() {
+        return;
+    }
+    let machines = &mut *machines;
+    for id in machines.destroyed.drain(..) {
+        archive.delete(format!("{RECORDS}{id}"));
+    }
+    if machines.saved_next_id != machines.next_id {
+        machines.saved_next_id = machines.next_id;
+        archive.put(NEXT_ID_KEY.into(), RECORD_VERSION, &machines.next_id);
+    }
+    for (id, Unit { machine, body }) in &mut machines.units {
+        let now = fingerprint(machine, body);
+        if body.saved == Some(now) {
+            continue;
+        }
+        body.saved = Some(now);
+        let name = |block: &BlockId| blocks.registry.get(*block).map(|def| def.name.clone());
+        let record = MachineRecord {
+            turtle: body.kind == Kind::Turtle,
+            pos: body.pos,
+            facing: body.facing,
+            inventory: body.inventory.iter().filter_map(|(block, count)| Some((name(block)?, *count))).collect(),
+            label: machine.label().to_string(),
+            on: *machine.power() == Power::On,
+            disk: machine.disk().clone(),
+        };
+        archive.put(format!("{RECORDS}{id}"), RECORD_VERSION, &record);
+    }
+}
+
+/// Keeps the world loaded around each machine, so that it can go on
+/// working when no player is near.
+fn anchor(machines: Res<Machines>, mut anchors: ResMut<Anchors>) {
+    anchors.0.extend(machines.units.values().map(|unit| Anchor::unseen(ChunkPos::containing(unit.body.pos))));
 }
 
 fn receive(mut inbox: MessageReader<FromClient>, mut gone: MessageReader<ClientLeft>, mut machines: ResMut<Machines>) {

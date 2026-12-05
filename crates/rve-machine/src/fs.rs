@@ -73,11 +73,35 @@ pub struct FileSystem {
     quota: usize,
     #[serde(skip)]
     rom: Arc<Rom>,
+    /// Counts changes, so that whoever keeps a copy can tell it is stale.
+    #[serde(skip)]
+    revision: u64,
 }
 
 impl FileSystem {
     pub fn new(rom: Arc<Rom>, quota: usize) -> FileSystem {
-        FileSystem { files: BTreeMap::new(), dirs: BTreeSet::new(), used: 0, quota, rom }
+        FileSystem { files: BTreeMap::new(), dirs: BTreeSet::new(), used: 0, quota, rom, revision: 0 }
+    }
+
+    /// A number that changes whenever the disk's contents do.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Replaces the disk's contents with those of a saved disk, keeping
+    /// this one's ROM and size. Files that no longer fit are left out,
+    /// largest paths last.
+    pub fn adopt(&mut self, saved: FileSystem) {
+        self.files.clear();
+        self.dirs.clear();
+        self.used = 0;
+        for dir in saved.dirs {
+            let _ = self.mkdir(&dir);
+        }
+        for (path, content) in saved.files {
+            let _ = self.write(&path, &content);
+        }
+        self.revision += 1;
     }
 
     /// Reattaches the ROM after deserialising.
@@ -137,6 +161,9 @@ impl FileSystem {
         if cost > self.free() {
             return Err("disk full".into());
         }
+        if !missing.is_empty() {
+            self.revision += 1;
+        }
         self.used += cost;
         self.dirs.extend(missing);
         Ok(())
@@ -157,6 +184,7 @@ impl FileSystem {
         }
         self.used = self.used - old + new;
         self.files.insert(path, content.into());
+        self.revision += 1;
         Ok(())
     }
 
@@ -167,11 +195,13 @@ impl FileSystem {
         self.writable(&path)?;
         if let Some(file) = self.files.remove(&path) {
             self.used -= file.len() + path.len();
+            self.revision += 1;
             return Ok(true);
         }
         if !self.dirs.remove(&path) {
             return Ok(false);
         }
+        self.revision += 1;
         self.used -= path.len();
         let inside = format!("{path}/");
         let files: Vec<String> = self

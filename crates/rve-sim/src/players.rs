@@ -1,12 +1,15 @@
 //! Players: joining and leaving, moving, reaching into the world, and the
 //! snapshot each is sent at the end of a tick.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use bevy_ecs::prelude::*;
 use rve_protocol::{
     BlockId, BlockPos, Vec3,
     client::{Action, ClientToSim, EntityState, PROTOCOL_VERSION, SimStats, SimToClient, Snapshot, Target},
 };
 use rve_voxel::{ChunkPos, raycast};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     TICK_MILLIS,
@@ -16,11 +19,14 @@ use crate::{
         PlayerLeft, Position, Stats,
     },
     bodies::Model,
+    store::Archive,
     terrain::{Anchor, Anchors, Terrain},
 };
 
 /// How far a player can reach, in blocks.
 const REACH: f32 = 12.0;
+/// Which way a new player faces: north, and a little down at the ground.
+const FIRST_LOOK: Vec3 = [0.0, -0.247, -0.969];
 
 #[derive(Component)]
 pub struct Player {
@@ -37,25 +43,71 @@ pub struct Look(pub Vec3);
 #[derive(Resource)]
 pub struct SpawnPoint(pub Vec3);
 
+/// Where each player was last seen, for when they come back. This is what
+/// the records `player/<client>` hold.
+#[derive(Resource, Default)]
+pub struct LastSeen {
+    poses: BTreeMap<ClientId, Pose>,
+    /// Players whose record is older than what is known here.
+    unsaved: BTreeSet<ClientId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Pose {
+    pos: Vec3,
+    dir: Vec3,
+}
+
+const RECORDS: &str = "player/";
+const RECORD_VERSION: u8 = 1;
+
 pub fn install(app: &mut App, spawn: Vec3) {
     app.world.insert_resource(SpawnPoint(spawn));
-    app.add_systems(Step::Input, (leave, receive, anchor));
-    app.add_systems(Step::Publish, publish);
+    app.world.init_resource::<LastSeen>();
+    app.add_systems(Step::Input, (restore, leave, receive, anchor));
+    app.add_systems(Step::Publish, (publish, save));
+}
+
+fn restore(mut archive: ResMut<Archive>, mut seen: ResMut<LastSeen>) {
+    for (client, pose) in archive.take_all::<Pose>(RECORDS, RECORD_VERSION) {
+        if let Ok(client) = client.parse() {
+            seen.poses.insert(client, pose);
+        }
+    }
 }
 
 fn leave(
     mut commands: Commands,
     mut gone: MessageReader<ClientLeft>,
     mut left: MessageWriter<PlayerLeft>,
-    players: Query<(Entity, &Player)>,
+    mut seen: ResMut<LastSeen>,
+    players: Query<(Entity, &Player, &Position, &Look)>,
 ) {
     for &ClientLeft(client) in gone.read() {
-        for (entity, player) in &players {
+        for (entity, player, position, look) in &players {
             if player.client == client {
+                seen.poses.insert(client, Pose { pos: position.0, dir: look.0 });
+                seen.unsaved.insert(client);
                 commands.entity(entity).despawn();
                 left.write(PlayerLeft(client));
             }
         }
+    }
+}
+
+fn save(mut archive: ResMut<Archive>, mut seen: ResMut<LastSeen>, players: Query<(&Player, &Position, &Look)>) {
+    if !archive.due() {
+        return;
+    }
+    let seen = &mut *seen;
+    for (player, position, look) in &players {
+        let pose = Pose { pos: position.0, dir: look.0 };
+        if seen.poses.insert(player.client, pose) != Some(pose) {
+            seen.unsaved.insert(player.client);
+        }
+    }
+    for client in std::mem::take(&mut seen.unsaved) {
+        archive.put(format!("{RECORDS}{client}"), RECORD_VERSION, &seen.poses[&client]);
     }
 }
 
@@ -69,6 +121,7 @@ fn receive(
     mut used: MessageWriter<BlockUsed>,
     blocks: Res<Blocks>,
     spawn: Res<SpawnPoint>,
+    seen: Res<LastSeen>,
     mut players: Query<(&Player, &mut Position, &mut Look)>,
 ) {
     // Players who joined in this batch are not in the query yet.
@@ -86,14 +139,17 @@ fn receive(
                 }
                 newcomers.push(client);
                 let view_radius = i32::from(view_radius).clamp(2, 16);
-                commands.spawn((Player { client, view_radius }, Position(spawn.0), Look([0.0, 0.0, -1.0])));
+                // Someone who has been here before is put back where they were.
+                let pose = seen.poses.get(&client).copied().unwrap_or(Pose { pos: spawn.0, dir: FIRST_LOOK });
+                commands.spawn((Player { client, view_radius }, Position(pose.pos), Look(pose.dir)));
                 joined.write(PlayerJoined(client));
                 outbox.send(
                     client,
                     SimToClient::Welcome {
                         protocol: PROTOCOL_VERSION,
                         player: client,
-                        spawn: spawn.0,
+                        spawn: pose.pos,
+                        dir: pose.dir,
                         tick_millis: TICK_MILLIS,
                     },
                 );
@@ -144,10 +200,11 @@ fn receive(
 
 /// Keeps the world loaded around each player.
 fn anchor(players: Query<(&Player, &Position)>, mut anchors: ResMut<Anchors>) {
-    anchors.0.extend(players.iter().map(|(player, pos)| Anchor {
-        chunk: ChunkPos::containing(BlockPos::containing(pos.0)),
-        view_radius: player.view_radius,
-    }));
+    anchors.0.extend(
+        players
+            .iter()
+            .map(|(player, pos)| Anchor::view(ChunkPos::containing(BlockPos::containing(pos.0)), player.view_radius)),
+    );
 }
 
 fn publish(
@@ -171,7 +228,7 @@ fn publish(
     stats.entities = entities.len() as u32;
     let sim_stats = SimStats {
         chunks_loaded: terrain.voxels.len() as u32,
-        chunks_pending: (terrain.generating.len() + terrain.meshing) as u32,
+        chunks_pending: (terrain.pending.len() + terrain.meshing) as u32,
         entities: stats.entities,
         mods: stats.mods,
         machines: stats.machines,

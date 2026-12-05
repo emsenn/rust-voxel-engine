@@ -1094,6 +1094,8 @@ dependencies = [
  "rve-mod-wasmi",
  "rve-protocol",
  "rve-voxel",
+ "serde",
+ "serde_bytes",
 ]
 
 [[package]]

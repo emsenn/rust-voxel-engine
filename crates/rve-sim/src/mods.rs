@@ -49,6 +49,7 @@ use crate::{
     machines::{Geology, RAINFALL_MM},
     manifest,
     players::{Look, Player},
+    store::Archive,
     terrain::Terrain,
 };
 
@@ -236,7 +237,13 @@ impl Slot {
 struct Storage {
     values: BTreeMap<String, Vec<u8>>,
     bytes: usize,
+    /// Changed since it was last written to the world's store.
+    unsaved: bool,
 }
+
+/// Mods' storage is kept in the records `mod/<id>`.
+const RECORDS: &str = "mod/";
+const RECORD_VERSION: u8 = 1;
 
 impl Storage {
     /// Sets or deletes a key. Fails, changing nothing, if the mod's quota
@@ -260,6 +267,7 @@ impl Storage {
                 self.values.remove(&key);
             }
         }
+        self.unsaved = true;
         Ok(())
     }
 }
@@ -297,7 +305,7 @@ pub fn install(app: &mut App, runtime: Box<dyn ModRuntime>, policy: ModPolicy) {
     app.world.init_resource::<ModEvents>();
     app.world.insert_non_send(ModHost::new(runtime, policy));
     app.add_systems(Step::Input, receive);
-    app.add_systems(Step::Mods, (collect_events, run_host));
+    app.add_systems(Step::Mods, (collect_events, run_host, save));
     app.add_systems(Step::Commands, apply_commands);
 }
 
@@ -334,6 +342,22 @@ fn run_host(world: &mut World) {
     let mut host = world.remove_non_send::<ModHost>().expect("installed with this system");
     host.run(world);
     world.insert_non_send(host);
+}
+
+fn save(mut host: NonSendMut<ModHost>, mut archive: ResMut<Archive>) {
+    if !archive.due() {
+        return;
+    }
+    let ModHost { known, storage, .. } = &mut *host;
+    for (id, name) in known.iter().enumerate() {
+        if let Some(storage) = storage.get_mut(&ModId(id as u32))
+            && std::mem::take(&mut storage.unsaved)
+        {
+            let values: Vec<(&String, &serde_bytes::Bytes)> =
+                storage.values.iter().map(|(key, value)| (key, serde_bytes::Bytes::new(value))).collect();
+            archive.put(format!("{RECORDS}{name}"), RECORD_VERSION, &values);
+        }
+    }
 }
 
 fn apply_commands(
@@ -452,7 +476,20 @@ impl ModHost {
             Some(index) => ModId(index as u32),
             None => {
                 self.known.push(manifest.id.clone());
-                ModId(self.known.len() as u32 - 1)
+                let id = ModId(self.known.len() as u32 - 1);
+                // The first time a mod is seen, it gets back what it stored
+                // when the world was last open.
+                let key = format!("{RECORDS}{}", manifest.id);
+                let saved: Option<Vec<(String, Bytes)>> = world.resource_mut::<Archive>().take(&key, RECORD_VERSION);
+                if let Some(saved) = saved {
+                    let storage = self.storage.entry(id).or_default();
+                    for (key, value) in saved {
+                        // What no longer fits (a smaller quota, say) is dropped.
+                        let _ = storage.set(key, Some(value.0));
+                    }
+                    storage.unsaved = false;
+                }
+                id
             }
         };
         let reason = match self.remove(world, id, "the device's mod was reloaded") {

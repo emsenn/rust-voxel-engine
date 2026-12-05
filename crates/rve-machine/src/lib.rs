@@ -199,6 +199,11 @@ impl Machine {
         &self.kernel.label
     }
 
+    /// Names the machine, as its owner does with the `label` command.
+    pub fn set_label(&mut self, label: &str) {
+        self.kernel.label = label.chars().take(32).collect();
+    }
+
     pub fn power(&self) -> &Power {
         &self.power
     }

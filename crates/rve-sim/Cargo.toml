@@ -13,6 +13,8 @@ rve-voxel.workspace = true
 rve-machine.workspace = true
 bevy_ecs.workspace = true
 rustc-hash.workspace = true
+serde.workspace = true
+serde_bytes.workspace = true
 
 [dev-dependencies]
 rve-mod-wasmi.workspace = true

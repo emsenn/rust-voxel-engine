@@ -18,7 +18,7 @@ rve-mod-wasmi.workspace = true
 wasm-bindgen.workspace = true
 js-sys.workspace = true
 console_error_panic_hook.workspace = true
-web-sys = { workspace = true, features = ["DedicatedWorkerGlobalScope", "MessageEvent", "Performance", "WorkerGlobalScope", "console"] }
+web-sys = { workspace = true, features = ["DedicatedWorkerGlobalScope", "ErrorEvent", "MessageEvent", "Performance", "Worker", "WorkerGlobalScope", "WorkerOptions", "WorkerType", "console"] }
 
 [lints]
 workspace = true

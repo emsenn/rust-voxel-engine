@@ -1,7 +1,7 @@
 //! Build tooling, run as `cargo xtask <command>`.
 //!
 //! Building for the browser takes several steps that plain `cargo build`
-//! cannot express: the mods and the two browser crates are compiled for
+//! cannot express: the mods and the browser crates are compiled for
 //! `wasm32-unknown-unknown`, the browser crates are post-processed by
 //! `wasm-bindgen`, and everything is gathered under `web/`.
 
@@ -98,10 +98,10 @@ fn build(release: bool) -> Result {
     }
     fs::write(mods_out.join("mods.json"), format!("[{}]\n", manifest.join(", "))).map_err(|e| e.to_string())?;
 
-    // The engine: two wasm modules, one per isolate.
-    cargo_build(&["rve-client-web".into(), "rve-sim-web".into()], release)?;
+    // The engine: one wasm module per kind of isolate.
+    cargo_build(&["rve-client-web".into(), "rve-sim-web".into(), "rve-jobs-web".into()], release)?;
     let profile = if release { "release" } else { "debug" };
-    for (module, out) in [("rve_client_web", "client"), ("rve_sim_web", "sim")] {
+    for (module, out) in [("rve_client_web", "client"), ("rve_sim_web", "sim"), ("rve_jobs_web", "jobs")] {
         let wasm = root.join("target").join(TARGET).join(profile).join(format!("{module}.wasm"));
         run(Command::new("wasm-bindgen")
             .args(["--target", "web", "--no-typescript", "--out-dir"])

@@ -8,7 +8,7 @@ use rve_protocol::{
     calendar::START_TICK,
     client::{ClientToSim, STEPS, SimToClient},
 };
-use rve_voxel::{BlockRegistry, ChunkPos, PaddedChunk};
+use rve_voxel::{BlockRegistry, jobs::Job};
 
 use crate::app::App;
 
@@ -38,6 +38,24 @@ pub struct Blocks {
     pub redefined: bool,
 }
 
+impl Blocks {
+    /// The id of the block type called `name`. If nothing has registered
+    /// it, a stand-in is registered under that name, so that saved terrain
+    /// made of a mod's blocks survives until the mod is loaded again and
+    /// [replaces](BlockRegistry::register) the stand-in. `None` if the
+    /// table is full.
+    pub fn named(&mut self, name: &str) -> Option<BlockId> {
+        if let Some(id) = self.registry.id(name) {
+            return Some(id);
+        }
+        self.dirty = true;
+        self.registry.register(BlockDef::new(name, MISSING_COLOR))
+    }
+}
+
+/// The colour of a block whose mod is not loaded.
+const MISSING_COLOR: [u8; 3] = [214, 51, 190];
+
 /// Something a client sent. Each subsystem reads the kinds it handles.
 #[derive(Message)]
 pub struct FromClient {
@@ -55,9 +73,8 @@ pub struct ClientLeft(pub ClientId);
 pub struct Outbox {
     /// `None` addresses every client.
     pub clients: Vec<(Option<ClientId>, SimToClient)>,
-    pub generate: Vec<ChunkPos>,
-    pub mesh: Vec<(ChunkPos, u32, PaddedChunk)>,
-    pub registry: Option<Vec<BlockDef>>,
+    /// Work for the [workers](crate::workers).
+    pub jobs: Vec<Job>,
 }
 
 impl Outbox {

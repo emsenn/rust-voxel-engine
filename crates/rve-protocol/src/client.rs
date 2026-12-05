@@ -185,7 +185,10 @@ pub enum SimToClient {
     Welcome {
         protocol: u32,
         player: u32,
+        /// Where the player stands and which way they face: the world's
+        /// spawn point, or where they were when they left.
         spawn: Vec3,
+        dir: Vec3,
         tick_millis: u32,
     },
     /// The client speaks another version of the protocol than this one, and

@@ -9,7 +9,10 @@ const params = new URLSearchParams(location.search);
 const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value));
 
 // ?radius=6   view distance in chunks
-// ?seed=42    world seed
+// ?seed=42    which world: each seed is a world of its own, saved separately
+// ?reset      forget what was saved of this world and start it afresh
+// ?save=off   do not keep this world
+// ?workers=2  how many terrain workers to start (0: none)
 // ?mods=tnt   comma-separated mods to load at start ("none" for none)
 const radius = clamp(Number(params.get('radius') ?? 8) || 8, 2, 16);
 const seed = (Number(params.get('seed') ?? 1337) || 0) >>> 0;
@@ -195,7 +198,17 @@ function acceptDroppedMods() {
 
 async function main() {
   await init();
-  const worker = new Worker(new URL(`./sim-worker.js?seed=${seed}`, import.meta.url), { type: 'module' });
+  const world = new URLSearchParams({ seed });
+  if (params.has('reset')) world.set('reset', '');
+  for (const name of ['save', 'workers']) {
+    if (params.has(name)) world.set(name, params.get(name));
+  }
+  const worker = new Worker(new URL(`./sim-worker.js?${world}`, import.meta.url), { type: 'module' });
+  // The world saves itself every few seconds. Leaving the page is a good
+  // moment for one more.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) worker.postMessage('save');
+  });
   worker.addEventListener('error', (event) => fatal(`The simulation worker failed: ${event.message ?? 'see the console'}`));
   engine = await Engine.start($('view'), worker, radius, (kind, detail) => handlers[kind]?.(detail));
   window.engine = engine; // for the console

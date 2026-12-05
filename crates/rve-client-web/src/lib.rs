@@ -213,8 +213,10 @@ impl App {
 
     fn on_sim_message(&mut self, msg: SimToClient) {
         match msg {
-            SimToClient::Welcome { spawn, tick_millis, .. } => {
+            SimToClient::Welcome { spawn, dir, tick_millis, .. } => {
                 self.camera.pos = Vec3::from(spawn);
+                self.camera.yaw = dir[0].atan2(-dir[2]);
+                self.camera.pitch = dir[1].clamp(-1.0, 1.0).asin().clamp(-1.55, 1.55);
                 self.tick_millis = f64::from(tick_millis);
             }
             SimToClient::Refused { protocol } => {

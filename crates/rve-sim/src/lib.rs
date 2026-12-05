@@ -29,6 +29,7 @@ pub mod manifest;
 pub mod mods;
 pub mod players;
 mod sim;
+pub mod store;
 pub mod terrain;
 pub mod workers;
 

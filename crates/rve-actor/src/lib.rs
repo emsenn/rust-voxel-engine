@@ -55,6 +55,11 @@ impl<M: 'static> Context<'_, M> {
         self.spawner.spawn(actor)
     }
 
+    /// See [`Spawner::spawn_with`].
+    pub fn spawn_with<A: Actor>(&self, build: impl FnOnce(Addr<A::Msg>) -> A) -> Addr<A::Msg> {
+        self.spawner.spawn_with(build)
+    }
+
     /// Removes this actor once the current handler returns. Messages still
     /// in, or later sent to, its mailbox are dropped.
     pub fn stop(&mut self) {
@@ -147,6 +152,13 @@ pub struct Spawner {
 
 impl Spawner {
     pub fn spawn<A: Actor>(&self, actor: A) -> Addr<A::Msg> {
+        self.spawn_with(|_| actor)
+    }
+
+    /// Spawns an actor that is built knowing its own address, for wiring
+    /// it to things that answer to it. Messages sent to the address while
+    /// the actor is being built are delivered once it runs.
+    pub fn spawn_with<A: Actor>(&self, build: impl FnOnce(Addr<A::Msg>) -> A) -> Addr<A::Msg> {
         let slot = self.shared.next_slot.get();
         self.shared.next_slot.set(slot + 1);
         let mailbox = Rc::new(Mailbox {
@@ -159,6 +171,7 @@ impl Spawner {
             shared: self.shared.clone(),
         });
         let addr = Addr { sink: mailbox.clone() as Rc<dyn Sink<A::Msg>> };
+        let actor = build(addr.clone());
         let cell = ActorCell { actor, mailbox, addr: addr.clone(), started: false };
         self.shared.newborn.borrow_mut().push((slot, Box::new(cell)));
         self.shared.ready.borrow_mut().push_back(slot);
@@ -234,6 +247,11 @@ impl System {
 
     pub fn spawn<A: Actor>(&self, actor: A) -> Addr<A::Msg> {
         self.spawner.spawn(actor)
+    }
+
+    /// See [`Spawner::spawn_with`].
+    pub fn spawn_with<A: Actor>(&self, build: impl FnOnce(Addr<A::Msg>) -> A) -> Addr<A::Msg> {
+        self.spawner.spawn_with(build)
     }
 
     /// Whether no actor has a message waiting.
@@ -383,6 +401,21 @@ mod tests {
         system.spawn(Parent { log: log.clone() });
         system.run_until_idle();
         assert_eq!(*log.borrow(), ["started", "child:7"]);
+    }
+
+    #[test]
+    fn an_actor_can_be_built_around_its_own_address() {
+        let log = Log::default();
+        let mut system = System::new();
+        // The actor's collaborator answers to the actor: it needs the
+        // address before the actor exists.
+        let echo = system.spawn_with(|me: Addr<u32>| {
+            me.send(1);
+            Echo { name: "e", log: log.clone() }
+        });
+        echo.send(2);
+        system.run_until_idle();
+        assert_eq!(*log.borrow(), ["e:1", "e:2"]);
     }
 
     #[test]

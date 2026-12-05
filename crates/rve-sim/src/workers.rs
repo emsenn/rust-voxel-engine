@@ -1,64 +1,33 @@
-//! Stateless helpers the simulation delegates heavy work to.
+//! Where the simulation's heavy work is done.
 //!
-//! Each is an actor with no shared state: a job goes in as a message, the
-//! result comes back as a message. Today they run in the simulation's own
-//! isolate; nothing but the spawning code changes when they move to a pool
-//! of workers.
+//! The simulation hands [`Job`]s to an address and receives [`Done`]s. By
+//! default the address is a [`LocalWorker`]: an actor in the simulation's
+//! own isolate, which works whenever the simulation does not. An embedder
+//! with processors to spare gives the simulation another address with
+//! [`Sim::with_jobs`](crate::Sim::with_jobs), behind which the same jobs
+//! are encoded and sent to a pool of workers.
 
 use rve_actor::{Actor, Addr, Context};
-use rve_voxel::{BlockDef, ChunkPos, PaddedChunk, mesh::MeshPalette, mesh::mesh, worldgen::Generator};
+pub use rve_voxel::jobs::{Balancer, Done, Job, Worker};
 
-use crate::SimMsg;
-
-pub enum WorldGenMsg {
-    Generate { pos: ChunkPos },
+/// Does jobs in the isolate it is spawned in.
+pub struct LocalWorker {
+    worker: Worker,
+    reply: Addr<Done>,
 }
 
-/// Generates terrain.
-pub struct WorldGen {
-    pub generator: Generator,
-    pub reply: Addr<SimMsg>,
-}
-
-impl Actor for WorldGen {
-    type Msg = WorldGenMsg;
-
-    fn handle(&mut self, msg: WorldGenMsg, _cx: &mut Context<'_, WorldGenMsg>) {
-        match msg {
-            WorldGenMsg::Generate { pos } => {
-                let chunk = self.generator.generate(pos);
-                self.reply.send(SimMsg::Generated { pos, chunk });
-            }
-        }
+impl LocalWorker {
+    pub fn new(reply: Addr<Done>) -> Self {
+        Self { worker: Worker::new(), reply }
     }
 }
 
-pub enum MesherMsg {
-    /// The block table changed. Always sent before any job that uses it.
-    Registry(Vec<BlockDef>),
-    Mesh {
-        pos: ChunkPos,
-        revision: u32,
-        chunk: PaddedChunk,
-    },
-}
+impl Actor for LocalWorker {
+    type Msg = Job;
 
-/// Turns chunk snapshots into geometry.
-pub struct Mesher {
-    pub palette: MeshPalette,
-    pub reply: Addr<SimMsg>,
-}
-
-impl Actor for Mesher {
-    type Msg = MesherMsg;
-
-    fn handle(&mut self, msg: MesherMsg, _cx: &mut Context<'_, MesherMsg>) {
-        match msg {
-            MesherMsg::Registry(defs) => self.palette = MeshPalette::new(&defs),
-            MesherMsg::Mesh { pos, revision, chunk } => {
-                let vertices = mesh(&chunk, &self.palette);
-                self.reply.send(SimMsg::Meshed { pos, revision, vertices });
-            }
+    fn handle(&mut self, job: Job, _cx: &mut Context<'_, Job>) {
+        if let Some(done) = self.worker.run(job) {
+            self.reply.send(done);
         }
     }
 }
