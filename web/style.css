@@ -91,6 +91,7 @@ code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
   padding: 3px 0;
 }
 
+#mod-list .version { font-size: 11px; color: var(--dim); }
 #mod-list .state { font-size: 11px; color: var(--good); }
 #mod-list .state.failed { color: var(--bad); }
 #mod-list .state.restarted { color: var(--accent); }

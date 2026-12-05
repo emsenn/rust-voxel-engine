@@ -13,7 +13,9 @@ use crate::{BlockDef, BlockId, BlockPos, Bytes, LogLevel, Vec3};
 pub enum Action {
     /// Remove the block the ray hits.
     Break,
-    /// Put a block against the face the ray hits.
+    /// Put a block against the face the ray hits. If the block hit is
+    /// [interactive](BlockDef::interactive), use it instead, unless the
+    /// player is sneaking.
     Place(BlockId),
 }
 
@@ -32,21 +34,35 @@ pub enum ClientToSim {
         origin: Vec3,
         dir: Vec3,
         action: Action,
+        /// Place even when the block hit is interactive.
+        sneak: bool,
     },
-    /// Loads a mod, replacing a loaded mod of the same name.
+    /// Loads a mod. Its identity comes from the manifest inside the module;
+    /// a running mod with the same id is replaced.
     LoadMod {
-        name: String,
         wasm: Bytes,
     },
     UnloadMod {
-        name: String,
+        id: String,
     },
+}
+
+/// A mod's manifest, as shown to players.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct ModInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    /// Names of the permissions the mod was granted.
+    pub permissions: Vec<String>,
 }
 
 /// Lifecycle of a mod, as reported to clients.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ModStatus {
-    Loaded,
+    /// Running, freshly loaded or reloaded.
+    Loaded(ModInfo),
     Unloaded,
     /// The mod trapped and was restarted with fresh state.
     Restarted {
@@ -122,8 +138,10 @@ pub enum SimToClient {
         source: String,
         text: String,
     },
+    /// `id` is `"?"` when a module could not be loaded far enough to learn
+    /// who it is.
     ModStatus {
-        name: String,
+        id: String,
         status: ModStatus,
     },
 }

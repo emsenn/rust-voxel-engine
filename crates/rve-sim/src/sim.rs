@@ -1,18 +1,25 @@
 use bevy_ecs::prelude::*;
 use rustc_hash::FxHashMap;
 use rve_actor::{Actor, Addr, Context};
-use rve_protocol::client::{ClientToSim, SimToClient};
+use rve_protocol::{
+    client::{ClientToSim, SimToClient},
+    manifest::{Manifest, Permissions},
+};
 use rve_voxel::{BlockRegistry, Chunk, ChunkPos, mesh::MeshPalette, worldgen::Generator};
 
 use crate::{
     ModRuntime,
+    devices::DeviceBus,
     ecs::{
-        self, BlockChanged, Blocks, ChunkMeta, Clock, EntityExpired, Inbox, Input, ModCommands, ModEvents, ModRequests,
-        Outbox, SpawnPoint, Stats, Terrain,
+        self, BlockChanged, BlockUsed, Blocks, ChunkMeta, Clock, EntityExpired, Inbox, Input, ModCommands, ModEvents,
+        ModRequests, Outbox, SpawnPoint, Stats, Terrain,
     },
-    mods::ModHost,
+    mods::{ModHost, grant_declared},
     workers::{Mesher, MesherMsg, WorldGen, WorldGenMsg},
 };
+
+#[cfg(test)]
+mod tests;
 
 /// Identifies a connected client, and the player it controls.
 pub type ClientId = u32;
@@ -46,13 +53,17 @@ pub enum SimMsg {
     },
 }
 
+#[derive(Clone, Copy)]
 pub struct SimConfig {
     pub seed: u32,
+    /// Decides which of the permissions a mod asks for it gets. The default
+    /// grants what the manifest declares.
+    pub mod_policy: fn(&Manifest) -> Permissions,
 }
 
 impl Default for SimConfig {
     fn default() -> Self {
-        Self { seed: 0x5eed }
+        Self { seed: 0x5eed, mod_policy: grant_declared }
     }
 }
 
@@ -83,13 +94,15 @@ impl Sim {
         world.init_resource::<ModCommands>();
         world.init_resource::<ModEvents>();
         world.init_resource::<Stats>();
+        world.init_resource::<DeviceBus>();
+        world.init_resource::<Messages<BlockUsed>>();
         world.init_resource::<Messages<BlockChanged>>();
         world.init_resource::<Messages<EntityExpired>>();
         Self {
             world,
             input: ecs::input_schedule(),
             simulate: ecs::simulate_schedule(),
-            mods: ModHost::new(runtime),
+            mods: ModHost::new(runtime, config.mod_policy),
             generator,
             clients: FxHashMap::default(),
             worldgen: Addr::null(),
@@ -111,6 +124,7 @@ impl Sim {
         // Messages written during a tick stay readable until the end of the
         // next one, which is as long as any reader waits.
         self.world.resource_mut::<Messages<BlockChanged>>().update();
+        self.world.resource_mut::<Messages<BlockUsed>>().update();
         self.world.resource_mut::<Messages<EntityExpired>>().update();
 
         self.input.run(&mut self.world);

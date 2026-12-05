@@ -1,13 +1,18 @@
 //! The simulation, hosted in a dedicated Web Worker.
 //!
 //! This crate is glue: it builds the actor system, connects it to the page
-//! through `postMessage`, drives it from a timer, and runs mods on the
-//! browser's own WebAssembly engine. All behaviour lives in `rve-sim`.
-
-mod mods;
+//! through `postMessage` and drives it from a timer. All behaviour lives in
+//! `rve-sim`.
+//!
+//! Mods run in the same metered interpreter here as on a server
+//! (`rve-mod-wasmi`), not on the browser's own WebAssembly engine. That
+//! costs speed, and buys two things the browser's engine cannot give: a mod
+//! that loops forever is stopped instead of freezing the worker, and a mod
+//! behaves identically wherever the simulation runs.
 
 use js_sys::{Array, Uint8Array};
 use rve_actor::{Addr, System};
+use rve_mod_wasmi::{Limits, WasmiRuntime};
 use rve_protocol::{
     client::{ClientToSim, SimToClient},
     decode, encode,
@@ -22,6 +27,10 @@ const LOCAL_CLIENT: u32 = 1;
 /// loop, so that incoming messages are picked up promptly.
 const SLICE_MILLIS: f64 = 10.0;
 const PUMP_INTERVAL_MILLIS: i32 = 2;
+/// The interpreter itself runs as WebAssembly here, so a handler gets a
+/// smaller budget than natively to bound how long a runaway mod can hold up
+/// a tick. Ordinary handlers use a small fraction of it.
+const MOD_LIMITS: Limits = Limits { fuel_per_event: 20_000_000, memory_bytes: 64 << 20 };
 
 /// Starts the simulation. Called once by the worker script.
 #[wasm_bindgen]
@@ -32,7 +41,9 @@ pub fn start(seed: u32) -> Result<(), JsValue> {
 
     let mut system = System::new();
     let clock = performance.clone();
-    let sim = system.spawn(Sim::new(SimConfig { seed }, Box::new(mods::WebRuntime)).with_clock(move || clock.now()));
+    let config = SimConfig { seed, ..SimConfig::default() };
+    let runtime = WasmiRuntime::new(MOD_LIMITS);
+    let sim = system.spawn(Sim::new(config, Box::new(runtime)).with_clock(move || clock.now()));
 
     // Simulation → page. The address looks like any other to the simulation;
     // behind it, messages are encoded and their buffer is transferred, not

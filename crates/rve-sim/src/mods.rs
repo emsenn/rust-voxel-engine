@@ -6,23 +6,44 @@
 //! supervises it: a mod that crashes is restarted with fresh state, and one
 //! that keeps crashing is switched off. Neither takes the simulation down.
 //!
+//! Before any of a mod's code runs, the host reads its
+//! [manifest](crate::manifest): who it is and which [`Permissions`] it asks
+//! for. What the host then lets it do is the intersection of what it asked
+//! for and what the embedder's [`ModPolicy`] grants.
+//!
+//! Each event handler is a transaction. What a handler sends is collected
+//! and only acted on if the handler returns normally; see
+//! [`rve_protocol::modabi`].
+//!
 //! How a mod's code is actually executed is behind [`ModRuntime`], so the
-//! same host logic drives the browser's WebAssembly engine, an interpreter
-//! on a server, or a plain Rust value in tests.
+//! same host logic drives an interpreter in the browser and on a server, or
+//! a plain Rust value in tests.
 
-use std::{cell::Cell, collections::VecDeque, ptr::NonNull, rc::Rc};
-
-use bevy_ecs::world::World;
-use rve_protocol::{
-    BlockId, LogLevel,
-    client::{ModStatus, SimToClient},
-    decode, encode,
-    modabi::{ABI_VERSION, Cause, ModCall, ModCommand, ModEvent, ModReply, PlayerInfo, Topics},
+use std::{
+    cell::Cell,
+    cmp::Reverse,
+    collections::{BTreeMap, BinaryHeap, VecDeque},
+    ptr::NonNull,
+    rc::Rc,
 };
 
-use crate::ecs::{
-    Blocks, ChangeCause, Clock, Look, ModCommands, ModEvents, ModId, ModRequest, ModRequests, Outbox, Player, Position,
-    Stats, Terrain, WorldEvent,
+use bevy_ecs::world::World;
+use rustc_hash::FxHashMap;
+use rve_protocol::{
+    BlockId, Bytes, LogLevel,
+    client::{ModInfo, ModStatus, SimToClient},
+    decode, encode,
+    manifest::{Manifest, Permissions},
+    modabi::{ABI_VERSION, Cause, ModCall, ModCommand, ModEvent, ModReply, PlayerInfo, StartReason, Topics},
+};
+
+use crate::{
+    devices::{DeviceBus, DeviceDef},
+    ecs::{
+        Blocks, ChangeCause, Clock, Look, ModCommands, ModEvents, ModId, ModRequest, ModRequests, Outbox, Player,
+        Position, Stats, Terrain, WorldCommand, WorldEvent,
+    },
+    manifest,
 };
 
 /// Restarts allowed before a crashing mod is switched off.
@@ -33,6 +54,25 @@ const FORGIVE_AFTER: u64 = 20 * 60;
 /// exhaust the host's memory.
 const MAX_SENT_BYTES: usize = 4 << 20;
 const MAX_TEXT: usize = 1024;
+/// Bytes of keys and values one mod may keep in storage.
+const STORAGE_QUOTA: usize = 1 << 20;
+const MAX_KEY: usize = 128;
+const MAX_TOPIC: usize = 64;
+/// Longest full topic name: an id, a colon and a topic.
+const MAX_FULL_TOPIC: usize = 32 + 1 + MAX_TOPIC;
+const MAX_TIMERS: usize = 4096;
+const MAX_WATCHES: usize = 256;
+const MAX_LISTENS: usize = 64;
+const MAX_METHODS: usize = 64;
+
+/// Decides which of the permissions a mod asks for it gets. A mod never
+/// gets a permission its manifest does not ask for, whatever this returns.
+pub type ModPolicy = fn(&Manifest) -> Permissions;
+
+/// The default [`ModPolicy`]: a mod gets what it asks for.
+pub fn grant_declared(manifest: &Manifest) -> Permissions {
+    manifest.permissions
+}
 
 /// Why a mod could not be loaded or stopped running.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +104,8 @@ pub trait ModInstance {
 
 /// Something that can execute mod code.
 pub trait ModRuntime {
+    /// Prepares a module to receive events. The host has already read and
+    /// accepted the module's manifest.
     fn instantiate(&mut self, wasm: &[u8]) -> Result<Box<dyn ModInstance>, ModError>;
 }
 
@@ -129,26 +171,117 @@ impl Drop for Restore<'_> {
 
 struct Slot {
     id: ModId,
-    name: String,
+    manifest: Manifest,
+    granted: Permissions,
+    /// Permissions the mod has already been told it lacks.
+    refused: Permissions,
+    /// Whether the mod has been told it ran into one of the fixed limits.
+    limit_reported: bool,
     /// Kept to restart the mod from scratch after a crash.
     wasm: Vec<u8>,
     instance: Option<Box<dyn ModInstance>>,
     topics: Topics,
+    watches: Vec<BlockId>,
+    listens: Vec<String>,
+    /// `(due tick, order set, token)`, soonest first.
+    timers: BinaryHeap<Reverse<(u64, u64, u64)>>,
+    timers_set: u64,
     mailbox: VecDeque<ModEvent>,
     crashes: u32,
     last_crash: u64,
 }
 
+impl Slot {
+    fn ident(&self) -> &str {
+        &self.manifest.id
+    }
+
+    /// Whether the mod has asked for this event.
+    fn wants(&self, event: &ModEvent) -> bool {
+        let watching = |block: &BlockId| self.watches.contains(block);
+        match event {
+            ModEvent::Start { .. }
+            | ModEvent::Timer { .. }
+            | ModEvent::Message { .. }
+            | ModEvent::DeviceCall { .. } => true,
+            ModEvent::Tick { .. } => self.topics.contains(Topics::TICK),
+            ModEvent::BlockChanged { old, new, .. } => {
+                self.topics.contains(Topics::BLOCKS) || watching(old) || watching(new)
+            }
+            ModEvent::BlockUsed { block, .. } => self.topics.contains(Topics::BLOCKS) || watching(block),
+            ModEvent::EntityExpired { .. } => self.topics.contains(Topics::ENTITIES),
+            ModEvent::PlayerJoined { .. } | ModEvent::PlayerLeft { .. } => self.topics.contains(Topics::PLAYERS),
+        }
+    }
+
+    /// Forgets everything a fresh instance has to ask for again.
+    fn reset(&mut self) {
+        self.instance = None;
+        self.mailbox.clear();
+        self.topics = Topics::NONE;
+        self.watches.clear();
+        self.listens.clear();
+        self.timers.clear();
+    }
+}
+
+/// What a mod keeps between restarts.
+#[derive(Default)]
+struct Storage {
+    values: BTreeMap<String, Vec<u8>>,
+    bytes: usize,
+}
+
+impl Storage {
+    /// Sets or deletes a key. Fails, changing nothing, if the mod's quota
+    /// would be exceeded.
+    fn set(&mut self, key: String, value: Option<Vec<u8>>) -> Result<(), String> {
+        if key.len() > MAX_KEY {
+            return Err(format!("storage keys are at most {MAX_KEY} bytes"));
+        }
+        let held = self.values.get(&key).map_or(0, |old| key.len() + old.len());
+        match value {
+            Some(value) => {
+                let wanted = key.len() + value.len();
+                if self.bytes - held + wanted > STORAGE_QUOTA {
+                    return Err(format!("storage is full ({STORAGE_QUOTA} bytes)"));
+                }
+                self.bytes = self.bytes - held + wanted;
+                self.values.insert(key, value);
+            }
+            None => {
+                self.bytes -= held;
+                self.values.remove(&key);
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Loads, schedules and supervises mods.
 pub struct ModHost {
     runtime: Box<dyn ModRuntime>,
+    policy: ModPolicy,
+    /// Id of every mod seen this session. A [`ModId`] is an index into it,
+    /// so it names the same mod across reloads.
+    known: Vec<String>,
     mods: Vec<Slot>,
-    next_id: u32,
+    storage: FxHashMap<ModId, Storage>,
+    /// `(publisher, full topic, payload)` published this tick, for delivery
+    /// in the next.
+    published: Vec<(String, String, Vec<u8>)>,
 }
 
 impl ModHost {
-    pub fn new(runtime: Box<dyn ModRuntime>) -> Self {
-        Self { runtime, mods: Vec::new(), next_id: 0 }
+    pub fn new(runtime: Box<dyn ModRuntime>, policy: ModPolicy) -> Self {
+        Self {
+            runtime,
+            policy,
+            known: Vec::new(),
+            mods: Vec::new(),
+            storage: FxHashMap::default(),
+            published: Vec::new(),
+        }
     }
 
     /// The mod phase of a tick.
@@ -156,151 +289,346 @@ impl ModHost {
         let tick = world.resource::<Clock>().tick;
         for request in std::mem::take(&mut world.resource_mut::<ModRequests>().0) {
             match request {
-                ModRequest::Load { name, wasm } => self.load(world, name, wasm, tick),
-                ModRequest::Unload { name } => self.unload(world, &name),
+                ModRequest::Load { wasm } => self.load(world, wasm, tick),
+                ModRequest::Unload { id } => self.unload(world, &id),
             }
         }
 
+        // Fill the mailboxes: the tick, due timers, what happened in the
+        // world, what mods published last tick, and calls to devices.
         let events = std::mem::take(&mut world.resource_mut::<ModEvents>().0);
+        let published = std::mem::take(&mut self.published);
         for slot in self.mods.iter_mut().filter(|slot| slot.instance.is_some()) {
             slot.mailbox.push_back(ModEvent::Tick { tick });
+            while let Some(Reverse((due, _, token))) = slot.timers.peek().copied()
+                && due <= tick
+            {
+                slot.timers.pop();
+                slot.mailbox.push_back(ModEvent::Timer { token });
+            }
             slot.mailbox.extend(events.iter().filter_map(|event| address(event, slot.id)));
+            for (from, topic, payload) in &published {
+                if slot.listens.contains(topic) {
+                    slot.mailbox.push_back(ModEvent::Message {
+                        from: from.clone(),
+                        topic: topic.clone(),
+                        payload: Bytes(payload.clone()),
+                    });
+                }
+            }
         }
+        let mut bus = world.resource_mut::<DeviceBus>();
+        bus.expire(tick);
+        for request in bus.take_requests() {
+            let owner = self.mods.iter_mut().find(|slot| slot.id == request.module && slot.instance.is_some());
+            match owner {
+                Some(slot) => {
+                    bus.sent(request.call, request.module, tick);
+                    slot.mailbox.push_back(ModEvent::DeviceCall {
+                        call: request.call,
+                        pos: request.pos,
+                        method: request.method,
+                        args: request.args,
+                    });
+                }
+                None => bus.fail(request.call, "the device's mod is not running"),
+            }
+        }
+
         for index in 0..self.mods.len() {
             self.drain(world, index, tick);
         }
         world.resource_mut::<Stats>().mods = self.mods.iter().filter(|slot| slot.instance.is_some()).count() as u32;
     }
 
-    fn load(&mut self, world: &mut World, name: String, wasm: Vec<u8>, tick: u64) {
-        self.unload(world, &name);
-        let status = match self.runtime.instantiate(&wasm) {
-            Ok(instance) => {
-                let id = ModId(self.next_id);
-                self.next_id += 1;
-                self.mods.push(Slot {
-                    id,
-                    name: name.clone(),
-                    wasm,
-                    instance: Some(instance),
-                    topics: Topics::NONE,
-                    mailbox: VecDeque::from([ModEvent::Init { abi: ABI_VERSION, tick }]),
-                    crashes: 0,
-                    last_crash: 0,
-                });
-                ModStatus::Loaded
-            }
-            Err(error) => ModStatus::Failed { reason: error.0 },
+    fn load(&mut self, world: &mut World, wasm: Vec<u8>, tick: u64) {
+        let failed = |world: &mut World, id: &str, reason: String| {
+            let status = ModStatus::Failed { reason };
+            world.resource_mut::<Outbox>().broadcast(SimToClient::ModStatus { id: id.into(), status });
         };
-        world.resource_mut::<Outbox>().broadcast(SimToClient::ModStatus { name, status });
+        let manifest = match manifest::read(&wasm) {
+            Ok(manifest) => manifest,
+            Err(reason) => return failed(world, "?", reason),
+        };
+        if manifest.api != ABI_VERSION {
+            let reason = format!("built for mod interface {}, but this engine speaks {ABI_VERSION}", manifest.api);
+            return failed(world, &manifest.id, reason);
+        }
+        let id = match self.known.iter().position(|known| *known == manifest.id) {
+            Some(index) => ModId(index as u32),
+            None => {
+                self.known.push(manifest.id.clone());
+                ModId(self.known.len() as u32 - 1)
+            }
+        };
+        let reason = match self.remove(world, id, "the device's mod was reloaded") {
+            true => StartReason::Reloaded,
+            false => StartReason::Loaded,
+        };
+        let instance = match self.runtime.instantiate(&wasm) {
+            Ok(instance) => instance,
+            Err(error) => return failed(world, &manifest.id, error.0),
+        };
+        let granted = (self.policy)(&manifest).intersection(manifest.permissions);
+        let info = ModInfo {
+            id: manifest.id.clone(),
+            name: manifest.name.clone(),
+            version: manifest.version.clone(),
+            description: manifest.description.clone(),
+            permissions: granted.names().into_iter().map(String::from).collect(),
+        };
+        world
+            .resource_mut::<Outbox>()
+            .broadcast(SimToClient::ModStatus { id: manifest.id.clone(), status: ModStatus::Loaded(info) });
+        self.mods.push(Slot {
+            id,
+            manifest,
+            granted,
+            refused: Permissions::NONE,
+            limit_reported: false,
+            wasm,
+            instance: Some(instance),
+            topics: Topics::NONE,
+            watches: Vec::new(),
+            listens: Vec::new(),
+            timers: BinaryHeap::new(),
+            timers_set: 0,
+            mailbox: VecDeque::from([ModEvent::Start { abi: ABI_VERSION, tick, reason }]),
+            crashes: 0,
+            last_crash: 0,
+        });
     }
 
     fn unload(&mut self, world: &mut World, name: &str) {
-        let before = self.mods.len();
-        self.mods.retain(|slot| slot.name != name);
-        if self.mods.len() != before {
-            world
-                .resource_mut::<Outbox>()
-                .broadcast(SimToClient::ModStatus { name: name.into(), status: ModStatus::Unloaded });
-        }
+        let Some(index) = self.mods.iter().position(|slot| slot.ident() == name) else { return };
+        let id = self.mods[index].id;
+        self.remove(world, id, "the device's mod was unloaded");
+        world
+            .resource_mut::<Outbox>()
+            .broadcast(SimToClient::ModStatus { id: name.into(), status: ModStatus::Unloaded });
+    }
+
+    /// Takes a mod out of the host. Its storage, the blocks it registered
+    /// and the entities it spawned stay. Returns whether it was running.
+    fn remove(&mut self, world: &mut World, id: ModId, why: &str) -> bool {
+        let Some(index) = self.mods.iter().position(|slot| slot.id == id) else { return false };
+        let slot = self.mods.remove(index);
+        world.resource_mut::<DeviceBus>().remove_mod(id, why);
+        slot.instance.is_some()
     }
 
     /// Delivers everything in one mod's mailbox.
     fn drain(&mut self, world: &mut World, index: usize, tick: u64) {
         while let Some(event) = self.mods[index].mailbox.pop_front() {
             let slot = &mut self.mods[index];
-            let Some(instance) = slot.instance.as_mut() else {
+            if slot.instance.is_none() {
                 slot.mailbox.clear();
                 return;
-            };
-            if event.topic().is_some_and(|topic| !slot.topics.contains(topic)) {
+            }
+            if !slot.wants(&event) {
                 continue;
             }
+            let instance = slot.instance.as_mut().expect("checked above");
 
-            let mut host = Host { world: &mut *world, sent: Vec::new(), sent_bytes: 0 };
+            let mut host = Host {
+                world: &mut *world,
+                module: slot.id,
+                name: &slot.manifest.id,
+                granted: slot.granted,
+                storage: self.storage.get(&slot.id),
+                refused: Permissions::NONE,
+                sent: Vec::new(),
+                sent_bytes: 0,
+            };
             let mut result = instance.deliver(&encode(&event), &mut host);
-            let Host { sent, sent_bytes, .. } = host;
+            let Host { sent, sent_bytes, refused, .. } = host;
             if result.is_ok() && sent_bytes > MAX_SENT_BYTES {
                 result = Err(ModError("sent too much in one handler".into()));
             }
+            for permission in refused.names() {
+                self.refuse(world, index, Permissions::named(permission).expect("a known name"));
+            }
             let commands: Result<Vec<ModCommand>, _> = sent.iter().map(|bytes| decode(bytes)).collect();
             let commands = commands.map_err(|_| ModError("sent a malformed command".into()));
-            let commands = match (result, commands) {
-                (Ok(()), Ok(commands)) => commands,
-                (Ok(()), Err(error)) => {
-                    self.crashed(world, index, error, tick);
-                    continue;
-                }
+            match (result, commands) {
+                (Ok(()), Ok(commands)) => self.apply(world, index, commands, tick),
+                (Ok(()), Err(error)) => self.crashed(world, index, error, tick),
                 // A handler that fails has no effect: what it queued before
                 // failing is discarded, except for its log lines, which are
                 // how a panic message gets out.
                 (Err(error), commands) => {
-                    let name = self.mods[index].name.clone();
+                    let source = self.mods[index].ident().to_string();
                     let mut outbox = world.resource_mut::<Outbox>();
                     for command in commands.into_iter().flatten() {
                         if let ModCommand::Log { level, text } = command {
-                            outbox.broadcast(SimToClient::Log { source: name.clone(), level, text: truncate(text) });
+                            outbox.broadcast(SimToClient::Log { source: source.clone(), level, text: truncate(text) });
                         }
                     }
                     self.crashed(world, index, error, tick);
-                    continue;
-                }
-            };
-
-            let slot = &mut self.mods[index];
-            for command in commands {
-                match command {
-                    ModCommand::Subscribe(topics) => slot.topics = topics,
-                    ModCommand::Log { level, text } => {
-                        world.resource_mut::<Outbox>().broadcast(SimToClient::Log {
-                            source: slot.name.clone(),
-                            level,
-                            text: truncate(text),
-                        });
-                    }
-                    ModCommand::Announce { text } => {
-                        world
-                            .resource_mut::<Outbox>()
-                            .broadcast(SimToClient::Announce { source: slot.name.clone(), text: truncate(text) });
-                    }
-                    command => world.resource_mut::<ModCommands>().0.push((slot.id, command)),
                 }
             }
         }
     }
 
+    /// Acts on what a handler sent, now that it has returned normally.
+    fn apply(&mut self, world: &mut World, index: usize, commands: Vec<ModCommand>, tick: u64) {
+        for command in commands {
+            let needs = match &command {
+                ModCommand::SetBlock { .. } => Some(Permissions::WORLD),
+                ModCommand::Spawn(_) => Some(Permissions::ENTITIES),
+                ModCommand::Announce { .. } => Some(Permissions::CHAT),
+                ModCommand::StorageSet { .. } => Some(Permissions::STORAGE),
+                ModCommand::Publish { .. } => Some(Permissions::MESSAGES),
+                ModCommand::DeviceReply { .. } => Some(Permissions::DEVICES),
+                ModCommand::Subscribe(topics) if topics.contains(Topics::PLAYERS) => Some(Permissions::PLAYERS),
+                _ => None,
+            };
+            let permitted = needs.is_none_or(|permission| self.mods[index].granted.contains(permission));
+            if let Some(permission) = needs
+                && !permitted
+            {
+                self.refuse(world, index, permission);
+            }
+
+            let slot = &mut self.mods[index];
+            // Set when a request is dropped for exceeding a fixed limit.
+            let mut problem = None;
+            match command {
+                // A subscription that asks for too much still gets the rest.
+                ModCommand::Subscribe(topics) if !permitted => slot.topics = topics.without(Topics::PLAYERS),
+                _ if !permitted => {}
+                ModCommand::Subscribe(topics) => slot.topics = topics,
+                ModCommand::Log { level, text } => {
+                    let source = slot.ident().to_string();
+                    world.resource_mut::<Outbox>().broadcast(SimToClient::Log { source, level, text: truncate(text) });
+                }
+                ModCommand::Announce { text } => {
+                    let source = slot.ident().to_string();
+                    world.resource_mut::<Outbox>().broadcast(SimToClient::Announce { source, text: truncate(text) });
+                }
+                ModCommand::Watch { block } => {
+                    if slot.watches.contains(&block) {
+                        // Already watched.
+                    } else if slot.watches.len() < MAX_WATCHES {
+                        slot.watches.push(block);
+                    } else {
+                        problem = Some(format!("a mod can watch at most {MAX_WATCHES} block types"));
+                    }
+                }
+                ModCommand::Listen { topic } => {
+                    if slot.listens.contains(&topic) {
+                        // Already listening.
+                    } else if slot.listens.len() < MAX_LISTENS && topic.len() <= MAX_FULL_TOPIC {
+                        slot.listens.push(topic);
+                    } else {
+                        problem = Some(format!("a mod can listen to at most {MAX_LISTENS} topics"));
+                    }
+                }
+                ModCommand::SetTimer { delay, token } => {
+                    if slot.timers.len() < MAX_TIMERS {
+                        slot.timers_set += 1;
+                        slot.timers.push(Reverse((tick + u64::from(delay.max(1)), slot.timers_set, token)));
+                    } else {
+                        problem = Some(format!("a mod can have at most {MAX_TIMERS} timers pending"));
+                    }
+                }
+                ModCommand::StorageSet { key, value } => {
+                    let storage = self.storage.entry(slot.id).or_default();
+                    problem = storage.set(key, value.map(|bytes| bytes.0)).err();
+                }
+                ModCommand::Publish { topic, payload } => {
+                    if topic.is_empty() || topic.len() > MAX_TOPIC {
+                        problem = Some(format!("topic names are 1 to {MAX_TOPIC} bytes"));
+                    } else {
+                        let full = format!("{}:{topic}", slot.ident());
+                        self.published.push((slot.ident().to_string(), full, payload.0));
+                    }
+                }
+                ModCommand::DeviceReply { call, result } => {
+                    world.resource_mut::<DeviceBus>().complete(call, slot.id, result.map_err(truncate));
+                }
+                ModCommand::SetBlock { pos, block } => {
+                    world.resource_mut::<ModCommands>().0.push((slot.id, WorldCommand::SetBlock { pos, block }));
+                }
+                ModCommand::Spawn(spawn) => {
+                    world.resource_mut::<ModCommands>().0.push((slot.id, WorldCommand::Spawn(spawn)));
+                }
+            }
+            if let Some(problem) = problem
+                && !std::mem::replace(&mut slot.limit_reported, true)
+            {
+                let source = slot.ident().to_string();
+                let text = format!("{problem}; from now on, requests over a limit are dropped without notice");
+                world.resource_mut::<Outbox>().broadcast(SimToClient::Log { source, level: LogLevel::Error, text });
+            }
+        }
+    }
+
+    /// Tells a mod, once per permission, that it tried something it may not
+    /// do.
+    fn refuse(&mut self, world: &mut World, index: usize, permission: Permissions) {
+        let slot = &mut self.mods[index];
+        if slot.refused.contains(permission) {
+            return;
+        }
+        slot.refused |= permission;
+        let name = permission_name(permission);
+        let text = match slot.manifest.permissions.contains(permission) {
+            true => format!("refused: this mod was not granted the \"{name}\" permission"),
+            false => format!("refused: this needs the \"{name}\" permission; ask for it in the manifest"),
+        };
+        let source = slot.ident().to_string();
+        world.resource_mut::<Outbox>().broadcast(SimToClient::Log { source, level: LogLevel::Error, text });
+    }
+
     /// The supervisor: restart with fresh state, or give up.
     fn crashed(&mut self, world: &mut World, index: usize, error: ModError, tick: u64) {
         let slot = &mut self.mods[index];
-        slot.instance = None;
-        slot.mailbox.clear();
-        slot.topics = Topics::NONE;
+        slot.reset();
         if tick.saturating_sub(slot.last_crash) > FORGIVE_AFTER {
             slot.crashes = 0;
         }
         slot.crashes += 1;
         slot.last_crash = tick;
 
-        let status = if slot.crashes > MAX_RESTARTS {
-            ModStatus::Failed { reason: format!("{error}; crashed too often, switched off") }
+        let restarted = if slot.crashes > MAX_RESTARTS {
+            Err(format!("{error}; crashed too often, switched off"))
         } else {
             match self.runtime.instantiate(&slot.wasm) {
                 Ok(instance) => {
                     slot.instance = Some(instance);
-                    slot.mailbox.push_back(ModEvent::Init { abi: ABI_VERSION, tick });
-                    ModStatus::Restarted { reason: error.0.clone() }
+                    let reason = StartReason::Restarted;
+                    slot.mailbox.push_back(ModEvent::Start { abi: ABI_VERSION, tick, reason });
+                    Ok(())
                 }
-                Err(restart) => ModStatus::Failed { reason: format!("{error}; restart failed: {restart}") },
+                Err(restart) => Err(format!("{error}; restart failed: {restart}")),
+            }
+        };
+        let mut bus = world.resource_mut::<DeviceBus>();
+        let status = match restarted {
+            // The mod's devices stay registered; the new instance will
+            // register them again and take the calls from then on.
+            Ok(()) => {
+                bus.fail_calls(slot.id, "the device's mod crashed");
+                ModStatus::Restarted { reason: error.0.clone() }
+            }
+            Err(reason) => {
+                bus.remove_mod(slot.id, "the device's mod crashed");
+                ModStatus::Failed { reason }
             }
         };
         let mut outbox = world.resource_mut::<Outbox>();
         outbox.broadcast(SimToClient::Log {
-            source: slot.name.clone(),
+            source: slot.ident().to_string(),
             level: LogLevel::Error,
             text: truncate(format!("crashed: {error}")),
         });
-        outbox.broadcast(SimToClient::ModStatus { name: slot.name.clone(), status });
+        outbox.broadcast(SimToClient::ModStatus { id: slot.ident().to_string(), status });
     }
+}
+
+fn permission_name(permission: Permissions) -> &'static str {
+    permission.names().first().copied().unwrap_or("?")
 }
 
 /// Translates a world event for one mod, or drops it if it is not theirs.
@@ -315,6 +643,7 @@ fn address(event: &WorldEvent, me: ModId) -> Option<ModEvent> {
                 ChangeCause::Mod(id) => Cause::Mod { own: id == me },
             },
         },
+        WorldEvent::BlockUsed(e) => ModEvent::BlockUsed { player: e.player, pos: e.pos, block: e.block },
         WorldEvent::EntityExpired(e) if e.owner == me => ModEvent::EntityExpired { tag: e.tag, pos: e.pos, vel: e.vel },
         WorldEvent::EntityExpired(_) => return None,
         WorldEvent::PlayerJoined(player) => ModEvent::PlayerJoined { player: *player },
@@ -335,8 +664,14 @@ fn truncate(mut text: String) -> String {
 }
 
 /// The host side of one delivery.
-struct Host<'w> {
-    world: &'w mut World,
+struct Host<'a> {
+    world: &'a mut World,
+    module: ModId,
+    name: &'a str,
+    granted: Permissions,
+    storage: Option<&'a Storage>,
+    /// Permissions that calls in this handler needed and did not have.
+    refused: Permissions,
     sent: Vec<Vec<u8>>,
     sent_bytes: usize,
 }
@@ -351,7 +686,7 @@ impl ModHostApi for Host<'_> {
 
     fn call(&mut self, request: &[u8]) -> Vec<u8> {
         let reply = match decode::<ModCall>(request) {
-            Ok(call) => self.answer(call),
+            Ok(call) => self.answer(call).unwrap_or_else(ModReply::Error),
             Err(_) => ModReply::Error("malformed call".into()),
         };
         encode(&reply)
@@ -359,32 +694,36 @@ impl ModHostApi for Host<'_> {
 }
 
 impl Host<'_> {
-    fn answer(&mut self, call: ModCall) -> ModReply {
-        match call {
+    fn require(&mut self, permission: Permissions) -> Result<(), String> {
+        if self.granted.contains(permission) {
+            return Ok(());
+        }
+        self.refused |= permission;
+        Err(format!("the \"{}\" permission is required", permission_name(permission)))
+    }
+
+    fn answer(&mut self, call: ModCall) -> Result<ModReply, String> {
+        Ok(match call {
             ModCall::RegisterBlock(def) => {
-                let name = &def.name;
-                let (namespace, rest) = name.split_once(':').unwrap_or(("", ""));
-                if namespace.is_empty() || rest.is_empty() || name.len() > 64 {
-                    return ModReply::Error("block names look like \"mod:block\"".into());
-                }
-                if namespace == "core" {
-                    return ModReply::Error("the \"core\" namespace belongs to the engine".into());
+                self.require(Permissions::BLOCKS)?;
+                let block = def.name.strip_prefix(self.name).and_then(|rest| rest.strip_prefix(':'));
+                if block.is_none_or(str::is_empty) || def.name.len() > 64 {
+                    return Err(format!("this mod's blocks are named \"{}:<block>\"", self.name));
                 }
                 let mut blocks = self.world.resource_mut::<Blocks>();
-                let existing = blocks.registry.id(name);
-                if existing.is_some_and(|id| blocks.registry.get(id) == Some(&def)) {
-                    return ModReply::Block(existing.expect("checked"));
+                let existing = blocks.registry.id(&def.name);
+                if let Some(id) = existing
+                    && blocks.registry.get(id) == Some(&def)
+                {
+                    return Ok(ModReply::Block(id));
                 }
-                match blocks.registry.register(def) {
-                    Some(id) => {
-                        blocks.dirty = true;
-                        blocks.redefined |= existing.is_some();
-                        ModReply::Block(id)
-                    }
-                    None => ModReply::Error("the block table is full".into()),
-                }
+                let id = blocks.registry.register(def).ok_or("the block table is full")?;
+                blocks.dirty = true;
+                blocks.redefined |= existing.is_some();
+                ModReply::Block(id)
             }
             ModCall::BlockByName(name) => ModReply::MaybeBlock(self.world.resource::<Blocks>().registry.id(&name)),
+            ModCall::BlockInfo(block) => ModReply::Def(self.world.resource::<Blocks>().registry.get(block).cloned()),
             ModCall::GetBlock(pos) => {
                 ModReply::Block(self.world.resource::<Terrain>().voxels.block(pos).unwrap_or(BlockId::AIR))
             }
@@ -393,6 +732,7 @@ impl Host<'_> {
                 ModReply::Height(self.world.resource::<Terrain>().surface_height(registry, x, z))
             }
             ModCall::Players => {
+                self.require(Permissions::PLAYERS)?;
                 let mut query = self.world.query::<(&Player, &Position, &Look)>();
                 let players = query
                     .iter(self.world)
@@ -400,6 +740,25 @@ impl Host<'_> {
                     .collect();
                 ModReply::Players(players)
             }
-        }
+            ModCall::StorageGet { key } => {
+                self.require(Permissions::STORAGE)?;
+                let value = self.storage.and_then(|storage| storage.values.get(&key));
+                ModReply::Bytes(value.map(|bytes| Bytes(bytes.clone())))
+            }
+            ModCall::RegisterDevice { block, kind, doc, methods } => {
+                self.require(Permissions::DEVICES)?;
+                let registry = &self.world.resource::<Blocks>().registry;
+                if !registry.get(block).is_some_and(|def| def.namespace() == self.name) {
+                    return Err("a mod can only make its own blocks devices".into());
+                }
+                if kind.is_empty() || kind.len() > 32 || methods.len() > MAX_METHODS {
+                    return Err(format!("a device needs a kind of 1 to 32 bytes and at most {MAX_METHODS} methods"));
+                }
+                let device =
+                    DeviceDef { owner: self.name.into(), kind, doc: truncate(doc), methods, module: self.module };
+                self.world.resource_mut::<DeviceBus>().register(block, device);
+                ModReply::Ok
+            }
+        })
     }
 }

@@ -1,12 +1,14 @@
-//! Runs mods outside the browser.
+//! The mod runtime: executes mods in the `wasmi` interpreter.
 //!
-//! In the browser, mods run on the browser's own WebAssembly engine. Tests
-//! and (in time) a dedicated server need to run the very same `.wasm` files
-//! without one; this crate does so with the `wasmi` interpreter.
+//! This is the one runtime the engine ships. The simulation uses it in the
+//! browser worker, in tests, and (in time) on a dedicated server, so a mod
+//! runs the same way everywhere.
 //!
-//! Unlike the browser, an interpreter can meter execution, so this runtime
-//! also enforces a budget: a handler that runs too long is stopped and
-//! reported as a crash, as is one that asks for too much memory.
+//! An interpreter can meter execution, which a browser's own WebAssembly
+//! engine cannot do from the thread that is running it. Every event handler
+//! gets a budget of fuel and the instance a bound on its memory; a handler
+//! that exceeds either is stopped and reported as a crash, and the mod host
+//! takes it from there.
 
 use rve_protocol::modabi::IMPORT_MODULE;
 use rve_sim::{HostSlot, ModError, ModHostApi, ModInstance, ModRuntime};

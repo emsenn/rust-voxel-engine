@@ -39,7 +39,9 @@ bevy_ecs = { version = "0.20", default-features = false, features = ["std"] }
 rustc-hash = "2"
 glam = "0.34"
 bytemuck = { version = "1", features = ["derive"] }
-wasmi = "2"
+# Without the text-format parser and 64-bit memories: the engine loads
+# binary modules only, and it ships inside the browser build.
+wasmi = { version = "2", default-features = false, features = ["stable", "std", "validate", "auto-dispatch"] }
 wat = "1"
 
 # The wasm-bindgen crate and CLI versions must match exactly.
