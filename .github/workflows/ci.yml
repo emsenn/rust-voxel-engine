@@ -17,8 +17,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned, so that lints added in newer releases do not fail a build
+      # that has not changed. Moving to a newer toolchain is a change of
+      # its own.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.97.0"
           targets: wasm32-unknown-unknown
           components: rustfmt, clippy
 
