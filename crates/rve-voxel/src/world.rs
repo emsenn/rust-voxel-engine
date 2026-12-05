@@ -165,6 +165,11 @@ impl PaddedChunk {
         BlockId(u16::from_le_bytes([self.bytes[2 * index], self.bytes[2 * index + 1]]))
     }
 
+    /// The rows along x, in index order, as bytes.
+    pub(crate) fn rows(&self) -> impl Iterator<Item = &[u8]> {
+        self.bytes.chunks_exact(2 * PADDED_SIZE)
+    }
+
     #[inline]
     fn index(x: i32, y: i32, z: i32) -> usize {
         (x + 1) as usize + (z + 1) as usize * PADDED_SIZE + (y + 1) as usize * PADDED_SIZE * PADDED_SIZE
