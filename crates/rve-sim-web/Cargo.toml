@@ -1,0 +1,20 @@
+[package]
+name = "rve-sim-web"
+description = "Browser entry point for the simulation worker."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rve-protocol.workspace = true
+rve-actor.workspace = true
+rve-voxel.workspace = true
+rve-sim.workspace = true
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+console_error_panic_hook.workspace = true
+web-sys = { workspace = true, features = ["DedicatedWorkerGlobalScope", "MessageEvent", "Performance", "WorkerGlobalScope", "console"] }

@@ -1,0 +1,7 @@
+[package]
+name = "rve-actor"
+description = "A small single-threaded actor kernel: mailboxes, addresses and a cooperative scheduler."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true

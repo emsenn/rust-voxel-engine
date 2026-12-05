@@ -1,0 +1,11 @@
+[package]
+name = "tnt"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+rve-mod.workspace = true

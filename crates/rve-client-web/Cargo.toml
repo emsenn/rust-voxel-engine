@@ -1,0 +1,22 @@
+[package]
+name = "rve-client-web"
+description = "Browser entry point for the main thread: rendering, input and HUD."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rve-protocol.workspace = true
+rve-voxel.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+js-sys.workspace = true
+console_error_panic_hook.workspace = true
+glam.workspace = true
+bytemuck.workspace = true
+wgpu.workspace = true
+web-sys = { workspace = true, features = ["console", "CssStyleDeclaration", "Document", "DomTokenList", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "MessageEvent", "MouseEvent", "Node", "Performance", "WheelEvent", "Window", "Worker", "WorkerOptions", "WorkerType"] }

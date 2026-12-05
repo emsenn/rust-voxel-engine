@@ -1,0 +1,90 @@
+//! Messages between a client (rendering and input) and the simulation.
+//!
+//! In the browser these travel over `postMessage` between the main thread and
+//! the simulation worker. Nothing in them assumes that: the same messages are
+//! meant to cross a WebSocket to a dedicated server.
+
+use alloc::{string::String, vec::Vec};
+use serde::{Deserialize, Serialize};
+
+use crate::{BlockDef, BlockId, BlockPos, Bytes, LogLevel, Vec3};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Action {
+    /// Remove the block the ray hits.
+    Break,
+    /// Put a block against the face the ray hits.
+    Place(BlockId),
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum ClientToSim {
+    /// First message. `view_radius` is in chunks.
+    Hello { view_radius: u8 },
+    /// Where the player is and where they look. Movement is client-driven.
+    Pose { pos: Vec3, dir: Vec3 },
+    Interact { origin: Vec3, dir: Vec3, action: Action },
+    /// Loads a mod, replacing a loaded mod of the same name.
+    LoadMod { name: String, wasm: Bytes },
+    UnloadMod { name: String },
+}
+
+/// Lifecycle of a mod, as reported to clients.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum ModStatus {
+    Loaded,
+    Unloaded,
+    /// The mod trapped and was restarted with fresh state.
+    Restarted { reason: String },
+    /// The mod failed to load, or crashed too often to keep restarting.
+    Failed { reason: String },
+}
+
+/// One drawable entity. Clients interpolate between snapshots by `id`.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct EntityState {
+    pub id: u64,
+    pub pos: Vec3,
+    pub scale: f32,
+    pub block: BlockId,
+}
+
+/// The block a player is looking at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Target {
+    pub pos: BlockPos,
+    pub block: BlockId,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct SimStats {
+    pub chunks_loaded: u32,
+    pub chunks_pending: u32,
+    pub entities: u32,
+    pub mods: u32,
+    /// Wall-clock cost of the last tick, in microseconds (0 if unknown).
+    pub tick_micros: u32,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub tick: u64,
+    pub entities: Vec<EntityState>,
+    pub target: Option<Target>,
+    pub stats: SimStats,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum SimToClient {
+    Welcome { player: u32, spawn: Vec3, tick_millis: u32 },
+    /// The complete block table, indexed by [`BlockId`]. Sent when it changes.
+    Registry { blocks: Vec<BlockDef> },
+    /// Geometry of one chunk, replacing any earlier mesh for it. See
+    /// `rve_voxel::mesh` for the vertex layout. An empty mesh removes it.
+    ChunkMesh { pos: [i32; 3], vertices: Bytes },
+    ChunkUnload { pos: [i32; 3] },
+    Snapshot(Snapshot),
+    Log { source: String, level: LogLevel, text: String },
+    Announce { source: String, text: String },
+    ModStatus { name: String, status: ModStatus },
+}

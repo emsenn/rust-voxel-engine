@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "mods/*", "xtask"]
+# `cargo build` / `cargo test` cover the portable crates; the browser crates
+# and the mods are built for wasm32 by `cargo xtask build`.
+default-members = [
+    "crates/rve-protocol",
+    "crates/rve-actor",
+    "crates/rve-voxel",
+    "crates/rve-sim",
+    "crates/rve-mod",
+    "crates/rve-mod-wasmi",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[workspace.dependencies]
+rve-protocol = { path = "crates/rve-protocol" }
+rve-actor = { path = "crates/rve-actor" }
+rve-voxel = { path = "crates/rve-voxel" }
+rve-sim = { path = "crates/rve-sim" }
+rve-mod = { path = "crates/rve-mod" }
+rve-mod-wasmi = { path = "crates/rve-mod-wasmi" }
+
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+serde_bytes = { version = "0.11", default-features = false, features = ["alloc"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+bevy_ecs = { version = "0.20", default-features = false, features = ["std"] }
+rustc-hash = "2"
+glam = "0.34"
+bytemuck = { version = "1", features = ["derive"] }
+wasmi = "2"
+wat = "1"
+
+# The wasm-bindgen crate and CLI versions must match exactly.
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = "0.3"
+console_error_panic_hook = "0.1"
+wgpu = { version = "31", default-features = false, features = ["std", "webgpu", "webgl", "wgsl"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+
+# Mods are tiny and download over the network: optimise them for size.
+[profile.release.package.fireworks]
+opt-level = "s"
+[profile.release.package.tnt]
+opt-level = "s"
+
+# Meshing and world generation are unusably slow unoptimised.
+[profile.dev.package.rve-voxel]
+opt-level = 3

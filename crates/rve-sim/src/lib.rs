@@ -1,0 +1,31 @@
+//! The authoritative simulation.
+//!
+//! [`Sim`] is an actor. Inside it is an ECS [`World`](bevy_ecs::world::World)
+//! holding all game state; around it is a thin shell that turns actor
+//! messages into ECS input and ECS output back into actor messages. The ECS
+//! never performs I/O and never holds an address, which keeps the game logic
+//! deterministic and testable, and lets the same simulation run in a browser
+//! worker or on a server.
+//!
+//! One tick runs in three phases:
+//!
+//! 1. **Input** — queued client messages are applied to the world.
+//! 2. **Mods** — every mod handles the events addressed to it. Mods may read
+//!    the world but can only change it by queueing commands.
+//! 3. **Simulate** — mod commands are applied, entities move, chunks stream,
+//!    and a snapshot is published for each client.
+//!
+//! Heavy, stateless work (terrain generation, meshing) is done by separate
+//! actors in [`workers`], reached only by message so they can be moved to
+//! other threads.
+
+mod ecs;
+pub mod mods;
+mod sim;
+pub mod workers;
+
+pub use mods::{HostSlot, ModError, ModHostApi, ModInstance, ModRuntime, NoMods};
+pub use sim::{ClientId, Sim, SimConfig, SimMsg};
+
+/// Length of one simulation step.
+pub const TICK_MILLIS: u32 = 50;

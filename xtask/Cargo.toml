@@ -1,0 +1,6 @@
+[package]
+name = "xtask"
+description = "Build tooling: `cargo xtask build`, `cargo xtask serve`."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true

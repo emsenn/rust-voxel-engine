@@ -1,0 +1,17 @@
+[package]
+name = "rve-sim"
+description = "The authoritative simulation: an ECS world wrapped in an actor, plus the mod host."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rve-protocol.workspace = true
+rve-actor.workspace = true
+rve-voxel.workspace = true
+bevy_ecs.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+rve-mod-wasmi.workspace = true
