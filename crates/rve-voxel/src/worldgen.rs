@@ -17,6 +17,7 @@
 //! - **Ore.** Ore comes in veins, and which ore a vein holds depends on the
 //!   rock it sits in. Knowing the rock tells a prospector what to expect.
 
+use rustc_hash::FxHashMap;
 use rve_protocol::{BlockId, Vec3};
 
 use crate::{CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, core, local_index};
@@ -82,6 +83,65 @@ pub struct Generator {
     seed: u32,
 }
 
+/// Columns already worked out, for generating more chunks of the same
+/// stacks.
+///
+/// Nearly all of generation is evaluating noise, and nearly all of that
+/// noise depends only on a block's column, not its height. Every chunk of
+/// a vertical stack shares its 1024 columns, so a generator that keeps
+/// them does that work once per stack instead of once per chunk. What is
+/// generated is the same either way.
+///
+/// A cache holds at most [`ColumnCache::CAPACITY`] stacks, about 32 KiB
+/// each, and forgets the least recently used.
+#[derive(Default)]
+pub struct ColumnCache {
+    stacks: FxHashMap<(i32, i32), (u64, Stack)>,
+    clock: u64,
+}
+
+/// What every chunk of one vertical stack needs to know of its columns.
+struct Stack {
+    heights: Box<[i32]>,
+    lowest: i32,
+    highest: i32,
+    /// Worked out only once a chunk of the stack reaches the ground.
+    columns: Option<Box<[Column]>>,
+}
+
+impl ColumnCache {
+    /// Enough for the stacks around a player with the largest view
+    /// distance to be generated without recomputing any.
+    pub const CAPACITY: usize = 192;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many stacks it holds.
+    pub fn len(&self) -> usize {
+        self.stacks.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.stacks.is_empty()
+    }
+
+    fn stack(&mut self, generator: &Generator, x: i32, z: i32) -> &mut Stack {
+        self.clock += 1;
+        let clock = self.clock;
+        if !self.stacks.contains_key(&(x, z)) && self.stacks.len() >= Self::CAPACITY {
+            let oldest = self.stacks.iter().min_by_key(|(_, (used, _))| *used).map(|(key, _)| *key);
+            if let Some(oldest) = oldest {
+                self.stacks.remove(&oldest);
+            }
+        }
+        let (used, stack) = self.stacks.entry((x, z)).or_insert_with(|| (clock, generator.stack(x, z)));
+        *used = clock;
+        stack
+    }
+}
+
 impl Generator {
     pub fn new(seed: u32) -> Self {
         Self { seed }
@@ -115,7 +175,11 @@ impl Generator {
     }
 
     fn column(&self, x: i32, z: i32) -> Column {
-        let height = self.height(x, z);
+        self.column_of_height(x, z, self.height(x, z))
+    }
+
+    /// The column at `x, z`, whose height is known to be `height`.
+    fn column_of_height(&self, x: i32, z: i32, height: i32) -> Column {
         let (fx, fz) = (x as f32, z as f32);
         let climate = self.climate(x, height, z);
         let jitter = (hash(self.seed ^ 0x50f7, x, z) % 5) as i32;
@@ -163,35 +227,53 @@ impl Generator {
         Column { height, surface, soil, sedimentary_floor, metamorphic_floor, rocks, woodland }
     }
 
+    /// The heights of the stack of chunks whose corner is at `x, z`.
+    fn stack(&self, x: i32, z: i32) -> Stack {
+        const N: i32 = CHUNK_SIZE;
+        let heights: Box<[i32]> = (0..N * N).map(|i| self.height(x + i % N, z + i / N)).collect();
+        let lowest = heights.iter().copied().min().unwrap_or(0);
+        let highest = heights.iter().copied().max().unwrap_or(0);
+        Stack { heights, lowest, highest, columns: None }
+    }
+
+    /// Generates a chunk. To generate many, [`generate_with`] a cache is
+    /// several times faster.
+    ///
+    /// [`generate_with`]: Self::generate_with
     pub fn generate(&self, pos: ChunkPos) -> Chunk {
+        self.generate_with(pos, &mut ColumnCache::new())
+    }
+
+    /// Generates a chunk, reusing and adding to what `cache` knows of its
+    /// columns.
+    pub fn generate_with(&self, pos: ChunkPos, cache: &mut ColumnCache) -> Chunk {
         const N: usize = CHUNK_SIZE as usize;
         let origin = pos.origin();
-        let mut columns = Vec::with_capacity(N * N);
-        let (mut lowest, mut highest) = (i32::MAX, i32::MIN);
-        for z in 0..N {
-            for x in 0..N {
-                let h = self.height(origin.x + x as i32, origin.z + z as i32);
-                lowest = lowest.min(h);
-                highest = highest.max(h);
-            }
-        }
+        let stack = cache.stack(self, origin.x, origin.z);
+        let (lowest, highest) = (stack.lowest, stack.highest);
         // Many chunks are entirely above the terrain.
         if origin.y > highest.max(SEA_LEVEL) + TREE_REACH {
             return Chunk::filled(core::AIR);
         }
-        for z in 0..N {
-            for x in 0..N {
-                columns.push(self.column(origin.x + x as i32, origin.z + z as i32));
-            }
-        }
+        let heights = &stack.heights;
+        let columns: &[Column] = stack.columns.get_or_insert_with(|| {
+            (0..N * N)
+                .map(|i| {
+                    let (x, z) = (origin.x + (i % N) as i32, origin.z + (i / N) as i32);
+                    self.column_of_height(x, z, heights[i])
+                })
+                .collect()
+        });
 
+        // Layer by layer, so that blocks are written in the order they lie
+        // in memory.
         let mut blocks = vec![core::AIR; CHUNK_VOLUME].into_boxed_slice();
-        for z in 0..N {
-            for x in 0..N {
-                let column = &columns[x + z * N];
-                let h = column.height;
-                for y in 0..N {
-                    let wy = origin.y + y as i32;
+        for y in 0..N {
+            let wy = origin.y + y as i32;
+            for z in 0..N {
+                for x in 0..N {
+                    let column = &columns[x + z * N];
+                    let h = column.height;
                     blocks[local_index(x, y, z)] = if wy > h {
                         if wy <= SEA_LEVEL { core::WATER } else { core::AIR }
                     } else if wy == h {

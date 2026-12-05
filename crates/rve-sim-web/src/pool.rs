@@ -58,7 +58,7 @@ pub fn address(count: usize, reply: Addr<Done>) -> Option<Addr<Job>> {
                 post(worker, &bytes);
             }
         } else {
-            let index = balancer.borrow_mut().pick();
+            let index = balancer.borrow_mut().assign(&job);
             post(&workers[index], &job.encode());
         }
     }))

@@ -18,7 +18,7 @@ use rve_sim::{NoMods, Sim, SimConfig, SimMsg};
 use rve_voxel::{
     BlockRegistry, Chunk, ChunkPos, VoxelWorld, core,
     mesh::{MeshPalette, mesh},
-    worldgen::Generator,
+    worldgen::{ColumnCache, Generator},
 };
 
 fn millis(start: Instant) -> f64 {
@@ -34,7 +34,11 @@ fn main() {
     let positions: Vec<ChunkPos> =
         (-4..=4).flat_map(|y| (-6..=6).flat_map(move |z| (-6..=6).map(move |x| center.offset(x, y, z)))).collect();
     let start = Instant::now();
-    let chunks: Vec<(ChunkPos, Chunk)> = positions.iter().map(|pos| (*pos, generator.generate(*pos))).collect();
+    // As a worker does it: with a cache of the columns it has worked out.
+    // The order visits every stack before it comes back to the first.
+    let mut columns = ColumnCache::new();
+    let chunks: Vec<(ChunkPos, Chunk)> =
+        positions.iter().map(|pos| (*pos, generator.generate_with(*pos, &mut columns))).collect();
     let generation = millis(start);
     let bytes: usize = chunks.iter().map(|(_, chunk)| chunk.heap_bytes()).sum();
     let uniform = chunks.iter().filter(|(_, chunk)| chunk.uniform().is_some()).count();
