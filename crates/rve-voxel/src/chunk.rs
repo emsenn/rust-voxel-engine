@@ -101,6 +101,14 @@ impl Chunk {
         }
     }
 
+    /// Bytes of heap the chunk occupies.
+    pub fn heap_bytes(&self) -> usize {
+        match self {
+            Chunk::Uniform(_) => 0,
+            Chunk::Dense(blocks) => std::mem::size_of_val(&**blocks),
+        }
+    }
+
     /// Switches to the compact representation if every block is the same.
     pub fn compact(&mut self) {
         if let Chunk::Dense(blocks) = self {
