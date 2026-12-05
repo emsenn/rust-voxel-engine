@@ -100,8 +100,8 @@ The simulation advances 20 times a second. Each tick has three phases:
 2. **Mods.** Each mod, in the order the mods were loaded, handles the
    events in its mailbox.
 3. **Simulate.** The world-changing commands the mods queued are applied
-   (mods in load order, each mod's commands in the order sent), then
-   entities move, and so on.
+   (mods in load order, each mod's commands in the order sent), then the
+   in-game machines run, loose blocks fall, entities move, and so on.
 
 Within one tick a mod's mailbox is filled in this order:
 
@@ -229,10 +229,12 @@ page can show players what a mod may do.
 
 `StartReason` is `Loaded` (0), `Reloaded` (1) or `Restarted` (2).
 
-`Cause` says who changed a block: `Player(id)` (0), `Mod { own }` (1), where
-`own` is true if it was the mod receiving the event, or `Engine` (2). A mod
-that reacts to block changes by changing blocks should check the cause, or
-it will react to itself.
+`Cause` says who changed a block: `Player(id)` (0); `Mod { own }` (1), where
+`own` is true if it was the mod receiving the event; `Engine` (2), the
+world's own rules, such as a loose block falling; or `Machine(id)` (3), an
+in-game machine, such as a turtle digging. A mod that reacts to block
+changes by changing blocks should check the cause, or it will react to
+itself.
 
 `Topics` is a bit set: `TICK` = 1, `BLOCKS` = 2, `ENTITIES` = 4,
 `PLAYERS` = 8.
@@ -278,9 +280,11 @@ announcement text longer than 1024 bytes is cut.
 | 5 | `Players` | `Players(Vec<PlayerInfo>)` | Id, position and view direction of each. | `players` |
 | 6 | `StorageGet { key }` | `Bytes(Option<Bytes>)` | What earlier handlers stored. | `storage` |
 | 7 | `RegisterDevice { block, kind, doc, methods }` | `Ok` | See [Devices](#15-devices). Immediate. | `devices` |
+| 8 | `Climate(BlockPos)` | `Climate(Climate)` | See [Climate and the calendar](#climate-and-the-calendar). Known for any position, loaded or not. | — |
 
 `ModReply` variants in order: `Ok` (0), `Block` (1), `MaybeBlock` (2),
-`Def` (3), `Height` (4), `Players` (5), `Bytes` (6), `Error(String)` (7).
+`Def` (3), `Height` (4), `Players` (5), `Bytes` (6), `Error(String)` (7),
+`Climate` (8).
 Any call can be answered with `Error`: it was malformed, not permitted, or
 its arguments were refused. The text says which.
 
@@ -296,6 +300,8 @@ A block type is a `BlockDef`:
 | `solid` | Whether entities and rays collide with it. |
 | `glow` | Drawn at full brightness. |
 | `interactive` | A player who "places" against it uses it instead. |
+| `falls` | The block drops when nothing solid is beneath it, like sand. |
+| `hardness` | Ticks an in-game machine takes to dig it. 10 unless set; the core blocks range from 1 (leaves) to 22 (granite). |
 
 `RegisterBlock` returns the block's `BlockId`. Ids are assigned in
 registration order and are only valid in the running world; the durable
@@ -308,6 +314,38 @@ stay in the world and in the table.
 whose definition is `interactive`, nothing is placed. Instead `BlockUsed` is
 delivered to the mods that watch the block (or subscribe to `BLOCKS`).
 Holding shift places as usual.
+
+**Loose blocks.** A block whose definition `falls` drops to the first
+solid footing below it when what it stood on is removed, or when it is
+placed over a gap. The block above it follows in the next tick, so a
+column comes down one block per tick. Each move is reported as two
+`BlockChanged` events with cause `Engine`.
+
+**Machine blocks.** `core:computer` and `core:turtle` are in-game
+computers: the engine runs a machine wherever one of these blocks is,
+whoever put it there. A mod with the `world` permission that sets one
+creates a machine; replacing the block destroys it.
+
+### Climate and the calendar
+
+`Climate(pos)` answers with the weather at a position:
+
+| field | meaning |
+|---|---|
+| `temperature` | Degrees Celsius, now: the place's mean, shifted by the season and the time of day. |
+| `mean_temperature` | Degrees Celsius averaged over the year. Falls with height. |
+| `rainfall` | Millimetres a year, from 0 to 2000. |
+
+Climate is a property of the place, decided by the world's seed, so it is
+known where the world is not loaded.
+
+The date is a function of the tick alone, and a mod already knows the tick
+(from `Start` and `Tick`). `rve_protocol::calendar`, re-exported as
+`rve_mod::calendar`, does the arithmetic: `Date(tick)` has `day()`,
+`year()`, `season()`, `hour()`, `daylight()` and `temperature_offset()`. A
+day is 24 000 ticks (twenty minutes), a season eight days, a year four
+seasons. A new world starts at tick 150 000: six in the morning, late in
+spring.
 
 ## 11. Entities
 
@@ -374,8 +412,16 @@ payload format is between the two mods; the SDK offers postcard.
 ## 15. Devices
 
 A device is a block type with methods that can be called from inside the
-game. In-game computers are the intended caller; a mod supplies the things
-they can be attached to.
+game. The callers are the in-game computers ([machines.md](machines.md)): a
+machine standing against a device block finds it on its bus, named after
+the side it is on, and a program calls it:
+
+```lisp
+(device/call "north" :fire 40)
+```
+
+A mod supplies the things machines can be attached to. This is the only
+way a player's program and a mod can reach each other.
 
 **Registering.** `RegisterDevice { block, kind, doc, methods }` makes every
 block of type `block` a device. The block must be one the mod registered.
@@ -395,7 +441,13 @@ A call always completes for the caller. If the mod has not answered within
 an error. A reply to a call that has already completed is ignored.
 
 Method names and arguments are not checked by the engine against `methods`;
-the mod decides what it accepts.
+the mod decides what it accepts. `doc` and `methods` are what a player sees
+when they type `help north` at the machine, so write them for that reader.
+
+A program passes Lisp values and gets Lisp values back. Numbers, strings,
+keywords, vectors and tables cross as the corresponding `Datum`; functions
+cannot cross. A `List` arrives in the program as a vector and a `Map` as a
+table.
 
 ### Datum
 
@@ -421,11 +473,13 @@ Code in the simulation reaches devices through the `DeviceBus` resource
 - `device_at(block)` returns the `DeviceDef` (owner, kind, doc, methods) for
   a block type, if it is a device.
 - `request(pos, block, method, args)` queues a call and returns its id.
-- `take_replies()` returns `(id, Result<Datum, String>)` for calls that have
-  completed since it was last called.
+- `take_reply(id)` returns the `Result<Datum, String>` of one call, once it
+  has completed; `take_replies()` returns everything that has completed.
 
 A request made in one tick is delivered to the mod in the next mod phase, so
-the earliest a reply can be collected is after that phase.
+the earliest a reply can be collected is after that phase. The machines
+(`rve_sim::machines`) are the bus's caller in the engine: a program that
+calls a mod's device waits one tick for the answer.
 
 ## 16. The Rust SDK
 
@@ -525,7 +579,7 @@ the mod.
 |---|---|
 | Events | `subscribe(topics)`, `watch(block)`, `after(ticks, token)` |
 | Log | `log`, `warn`, `error`, `announce` |
-| World | `set_block`, `spawn`, `register_block`, `block_id(name)`, `block_info(id)`, `block(pos)`, `surface_height(x, z)`, `players()` |
+| World | `set_block`, `spawn`, `register_block`, `block_id(name)`, `block_info(id)`, `block(pos)`, `surface_height(x, z)`, `climate(pos)`, `players()` |
 | Storage | `storage_get`, `storage_set`, `storage_delete` (bytes); `load::<T>(key)`, `save(key, &T)` (any serde type, encoded with postcard) |
 | Messages | `publish(topic, bytes)`, `publish_value(topic, &T)`, `listen(full_topic)`; `Message::value::<T>()` decodes |
 | Devices | `register_device(block, kind, doc, &[(method, doc)])` |
@@ -544,8 +598,9 @@ clock and no entropy of their own; see [Determinism](#19-determinism).
 The SDK does not expose replying to a device call from a later handler.
 The binary interface allows it.
 
-`mods/tnt` and `mods/fireworks` are complete examples. TNT shows `watch`
-and timers; fireworks shows entities, timers and storage.
+`mods/tnt` and `mods/fireworks` are complete examples. TNT shows `watch`,
+timers and a device (the charge, which a computer fires); fireworks shows
+entities, timers and storage.
 
 ## 17. The binary interface
 
@@ -679,6 +734,7 @@ for it are rejected for lacking a manifest.
   only listen for its messages.
 - The policy hook decides permissions from the manifest alone. There is no
   interface for a player to approve them.
-- Nothing in the engine calls devices yet. The bus and the mod side are
-  complete and tested; the in-game computers that will use them are being
-  built.
+- A mod cannot add pages or libraries to the machines' ROM. A device's
+  `doc` and `methods` are its whole manual.
+- A mod cannot send an event to a machine unasked; it can only answer
+  calls.

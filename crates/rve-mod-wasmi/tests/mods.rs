@@ -7,7 +7,7 @@ use rve_mod_wasmi::{Limits, WasmiRuntime};
 use rve_protocol::{
     BlockId, BlockPos, Bytes, Datum, LogLevel,
     calendar::START_TICK,
-    client::{Action, ClientToSim, ModStatus, SimToClient, Snapshot},
+    client::{Action, ClientToSim, MachineInput, ModStatus, SimToClient, Snapshot},
     decode, encode,
     modabi::{ABI_VERSION, ModCall, ModCommand, ModEvent, ModReply, StartReason},
 };
@@ -110,8 +110,8 @@ fn the_sdk_embeds_the_manifest() {
     let manifest = manifest::read(&wasm("tnt")).unwrap();
     assert_eq!((manifest.id.as_str(), manifest.name.as_str(), manifest.api), ("tnt", "TNT", ABI_VERSION));
     assert_eq!(manifest.version, env!("CARGO_PKG_VERSION"), "the version defaults to the crate's");
-    assert_eq!(manifest.description, "A block that explodes two seconds after it is placed.");
-    assert_eq!(manifest.permissions.names(), ["blocks", "world", "entities"]);
+    assert!(manifest.description.starts_with("TNT that explodes"));
+    assert_eq!(manifest.permissions.names(), ["blocks", "world", "entities", "devices"]);
     // A key given in `export!` overrides the default.
     assert_eq!(manifest::read(&wasm("probe")).unwrap().version, "9.9.9");
 }
@@ -175,6 +175,66 @@ fn tnt_placed_by_a_player_blows_a_crater() {
         "the ground under the charge is still there: {after:?}"
     );
     assert!(snapshots(&msgs).any(|s| !s.entities.is_empty()), "no rubble was thrown");
+}
+
+/// The whole chain: a player's keystrokes reach a Lisp machine, whose
+/// device call reaches a WebAssembly mod, which changes the world.
+#[test]
+fn a_computer_fires_the_charge_it_stands_on() {
+    let mut harness = Harness::new(Limits::default());
+    harness.load(wasm("tnt"));
+    let msgs = harness.ticks(120);
+    let charge = block_named(&msgs, "tnt:charge").expect("charge registered");
+    let computer = block_named(&msgs, "core:computer").unwrap();
+    let spawn = msgs
+        .iter()
+        .find_map(|m| match m {
+            SimToClient::Welcome { spawn, .. } => Some(*spawn),
+            _ => None,
+        })
+        .unwrap();
+    let down = [0.0, -1.0, 0.0];
+    let eye = [spawn[0], spawn[1] - 6.0, spawn[2]];
+    let click = |harness: &mut Harness, block| {
+        harness.send(ClientToSim::Interact { origin: eye, dir: down, action: Action::Place(block), sneak: false });
+        harness.ticks(2)
+    };
+    harness.send(ClientToSim::Pose { pos: eye, dir: down });
+    let ground = snapshots(&harness.ticks(1)).last().unwrap().target.expect("ground in reach");
+    click(&mut harness, charge);
+    click(&mut harness, computer);
+
+    // Using the computer opens its terminal; wait for the prompt.
+    let screens = |msgs: &[SimToClient]| -> Vec<(u64, String)> {
+        msgs.iter()
+            .filter_map(|m| match m {
+                SimToClient::Terminal { machine, screen } => Some((*machine, screen.text.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut msgs = click(&mut harness, computer);
+    let machine = screens(&msgs).last().expect("a terminal opened").0;
+    for _ in 0..200 {
+        if screens(&msgs).last().is_some_and(|(_, text)| text.contains("/>")) {
+            break;
+        }
+        msgs = harness.ticks(1);
+    }
+    let input = |harness: &Harness, input| harness.send(ClientToSim::Machine { machine, input });
+    input(&harness, MachineInput::Text("(print (device/call \"bottom\" :fire 5) (device/doc \"bottom\"))".into()));
+    input(&harness, MachineInput::Key("enter".into()));
+
+    let msgs = harness.ticks(40);
+    let text: String = screens(&msgs).into_iter().map(|(_, text)| text).collect();
+    assert!(text.contains("tnt:charge"), "the machine did not see the device: {text}");
+    assert!(
+        msgs.iter().any(|m| matches!(m, SimToClient::TerminalClosed { machine: closed } if *closed == machine)),
+        "the computer survived the blast"
+    );
+    let after = snapshots(&msgs).last().unwrap().target;
+    assert!(after.is_none_or(|t| t.pos.y < ground.pos.y), "the ground is still there: {after:?}");
+    assert_eq!(snapshots(&msgs).last().unwrap().stats.machines, 0);
 }
 
 #[test]

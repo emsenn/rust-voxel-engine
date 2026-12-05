@@ -1,7 +1,13 @@
-//! A block that explodes a moment after it is placed.
+//! Two explosives: TNT, which goes off a moment after it is placed, and a
+//! charge, which waits to be fired by an in-game computer.
 //!
 //! Shows the world side of the mod interface: watching one block type,
-//! timers, reading blocks, and editing many of them at once.
+//! timers, reading blocks, editing many of them at once, and offering a
+//! device. A machine standing against a charge sees it on its bus:
+//!
+//! ```lisp
+//! (device/call "north" :fire 40)   ; two seconds to get clear
+//! ```
 
 use rve_mod::prelude::*;
 
@@ -12,6 +18,7 @@ const RADIUS: i32 = 4;
 #[derive(Default)]
 struct Tnt {
     tnt: BlockId,
+    charge: BlockId,
     /// Lit charges, each with the token of the timer that sets it off.
     fuses: Vec<(u64, BlockPos)>,
     next_token: u64,
@@ -25,7 +32,35 @@ impl Mod for Tnt {
         // Only changes that involve TNT are of interest, not every block
         // edit in the world.
         host.watch(self.tnt);
-        host.log("ready: place TNT and stand back");
+
+        let def = BlockDef::new("tnt:charge", [112, 46, 42]).top([74, 76, 84]);
+        self.charge = host.register_block(def).expect("register charge");
+        host.register_device(
+            self.charge,
+            "charge",
+            "An explosive charge. It waits for a machine to fire it.",
+            &[
+                ("fire", "(ticks) Fires after a delay; 20 ticks if none is given."),
+                ("armed?", "True if the charge is counting down."),
+            ],
+        )
+        .expect("register the charge as a device");
+        host.log("ready: place TNT and stand back, or wire a charge to a computer");
+    }
+
+    fn device_call(&mut self, host: &mut Host, request: DeviceRequest) -> Result<Datum, String> {
+        match request.method.as_str() {
+            "fire" => {
+                let delay = match request.args.first() {
+                    None | Some(Datum::Nil) => 20,
+                    Some(delay) => delay.as_int().ok_or("the delay is a number of ticks")?.clamp(1, 1200),
+                };
+                self.light(host, request.pos, delay as u32);
+                Ok(Datum::Int(delay))
+            }
+            "armed?" => Ok(Datum::Bool(self.fuses.iter().any(|(_, lit)| *lit == request.pos))),
+            other => Err(format!("a charge cannot {other}")),
+        }
     }
 
     fn block_changed(&mut self, host: &mut Host, change: BlockChange) {
@@ -38,7 +73,7 @@ impl Mod for Tnt {
         let Some(index) = self.fuses.iter().position(|(lit, _)| *lit == token) else { return };
         let (_, pos) = self.fuses.swap_remove(index);
         // Someone may have dug the charge out before it went off.
-        if host.block(pos) == self.tnt {
+        if [self.tnt, self.charge].contains(&host.block(pos)) {
             self.explode(host, pos);
         }
     }
@@ -67,7 +102,7 @@ impl Tnt {
                     if block.is_air() {
                         continue;
                     }
-                    if block == self.tnt {
+                    if block == self.tnt || block == self.charge {
                         // Neighbouring charges go off in a chain rather
                         // than vanishing.
                         self.light(host, pos, CHAIN_TICKS);
@@ -98,6 +133,6 @@ rve_mod::export! {
     mod: Tnt,
     id: "tnt",
     name: "TNT",
-    description: "A block that explodes two seconds after it is placed.",
-    permissions: "blocks world entities",
+    description: "TNT that explodes two seconds after it is placed, and charges that computers fire.",
+    permissions: "blocks world entities devices",
 }
