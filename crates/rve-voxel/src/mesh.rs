@@ -75,7 +75,7 @@ pub fn mesh(chunk: &PaddedChunk, palette: &MeshPalette) -> Vec<u8> {
     const N: usize = CHUNK_SIZE as usize;
     const P: usize = PADDED_SIZE;
     /// The bits of a padded row that lie in the chunk itself.
-    const INNER: u64 = (1 << N) - 1 << 1;
+    const INNER: u64 = ((1 << N) - 1) << 1;
 
     // Which blocks occlude: one word per row along x, bit `x + 1`, rows
     // indexed by `(z + 1) + (y + 1) * P` like the blocks themselves.
