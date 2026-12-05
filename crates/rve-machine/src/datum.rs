@@ -1,67 +1,7 @@
 //! Plain data that crosses between a machine and the world outside it.
 
 use rve_lisp::{Table, Value, Vm};
-
-/// A value with no ties to any machine's heap: what device calls take and
-/// return, and what events carry.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Datum {
-    Nil,
-    Bool(bool),
-    Int(i64),
-    Float(f64),
-    Str(String),
-    /// A keyword, such as `:ok`.
-    Key(String),
-    List(Vec<Datum>),
-    Map(Vec<(Datum, Datum)>),
-}
-
-impl From<bool> for Datum {
-    fn from(b: bool) -> Datum {
-        Datum::Bool(b)
-    }
-}
-
-impl From<i64> for Datum {
-    fn from(n: i64) -> Datum {
-        Datum::Int(n)
-    }
-}
-
-impl From<&str> for Datum {
-    fn from(s: &str) -> Datum {
-        Datum::Str(s.into())
-    }
-}
-
-impl From<String> for Datum {
-    fn from(s: String) -> Datum {
-        Datum::Str(s)
-    }
-}
-
-impl Datum {
-    pub fn key(name: &str) -> Datum {
-        Datum::Key(name.into())
-    }
-
-    pub fn as_int(&self) -> Option<i64> {
-        match self {
-            Datum::Int(n) => Some(*n),
-            Datum::Float(f) if f.fract() == 0.0 => Some(*f as i64),
-            _ => None,
-        }
-    }
-
-    /// The text of a string or keyword.
-    pub fn as_str(&self) -> Option<&str> {
-        match self {
-            Datum::Str(s) | Datum::Key(s) => Some(s),
-            _ => None,
-        }
-    }
-}
+use rve_protocol::Datum;
 
 const MAX_DEPTH: usize = 32;
 const MAX_NODES: usize = 4096;

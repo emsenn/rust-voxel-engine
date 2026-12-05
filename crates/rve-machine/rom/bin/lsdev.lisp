@@ -4,4 +4,5 @@
   (let [found (devices)]
     (if (empty? found)
       (print "No devices attached.")
-      (each (fn [name kind] (print (pad-right name 12) kind)) found))))
+      (do (each (fn [name kind] (print (pad-right name 12) kind)) found)
+          (print "help NAME shows a device's manual.")))))

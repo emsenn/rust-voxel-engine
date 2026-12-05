@@ -9,7 +9,7 @@ use rve_protocol::{
 };
 use rve_voxel::{BlockRegistry, ChunkPos, PaddedChunk, VoxelWorld, raycast};
 
-use crate::{ClientId, TICK_MILLIS};
+use crate::{ClientId, TICK_MILLIS, machines, machines::Machines};
 
 const TICK_SECONDS: f32 = TICK_MILLIS as f32 / 1000.0;
 /// How far a player can reach, in blocks.
@@ -24,6 +24,8 @@ const MAX_MESHING: usize = 12;
 const UNLOAD_INTERVAL: u64 = 20;
 const MAX_ENTITIES: u32 = 20_000;
 const MAX_LIFETIME: u32 = 20 * 60 * 5;
+/// Loose blocks allowed to drop in one tick.
+const MAX_FALLS_PER_TICK: usize = 64;
 
 /// Identifies one loaded instance of a mod.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -214,8 +216,13 @@ pub struct ModEvents(pub Vec<WorldEvent>);
 pub struct Stats {
     pub entities: u32,
     pub mods: u32,
+    pub machines: u32,
     pub tick_micros: u32,
 }
+
+/// Positions where a loose block may have lost its footing.
+#[derive(Resource, Default)]
+pub struct Unsettled(std::collections::VecDeque<BlockPos>);
 
 // ------------------------------------------------------------------ messages
 
@@ -223,6 +230,10 @@ pub struct Stats {
 pub enum ChangeCause {
     Player(u32),
     Mod(ModId),
+    /// The machine with this id.
+    Machine(u64),
+    /// The world's own rules, such as gravity.
+    Engine,
 }
 
 #[derive(Message, Clone, Copy)]
@@ -259,7 +270,20 @@ pub fn input_schedule() -> Schedule {
 
 pub fn simulate_schedule() -> Schedule {
     let mut schedule = Schedule::default();
-    schedule.add_systems((apply_mod_commands, physics, lifetimes, stream_chunks, publish).chain());
+    schedule.add_systems(
+        (
+            apply_mod_commands,
+            machines::sync,
+            machines::run,
+            disturb,
+            settle,
+            physics,
+            lifetimes,
+            stream_chunks,
+            publish,
+        )
+            .chain(),
+    );
     schedule
 }
 
@@ -270,6 +294,7 @@ fn receive_clients(
     mut terrain: ResMut<Terrain>,
     mut mod_requests: ResMut<ModRequests>,
     mut mod_events: ResMut<ModEvents>,
+    mut machines: ResMut<Machines>,
     mut changed: MessageWriter<BlockChanged>,
     mut used: MessageWriter<BlockUsed>,
     blocks: Res<Blocks>,
@@ -279,6 +304,7 @@ fn receive_clients(
     for input in inbox.0.drain(..) {
         match input {
             Input::Left(client) => {
+                machines.disconnect(client);
                 for (entity, player, ..) in &players {
                     if player.client == client {
                         commands.entity(entity).despawn();
@@ -345,6 +371,9 @@ fn receive_clients(
             Input::Message(_, ClientToSim::UnloadMod { id }) => {
                 mod_requests.0.push(ModRequest::Unload { id });
             }
+            Input::Message(client, ClientToSim::Machine { machine, input }) => {
+                machines.queue_input(client, machine, input);
+            }
         }
     }
 }
@@ -397,6 +426,46 @@ fn apply_mod_commands(
                 ));
             }
         }
+    }
+}
+
+/// Notes where the ground changed, for [`settle`] to look at.
+fn disturb(mut changed: MessageReader<BlockChanged>, mut unsettled: ResMut<Unsettled>) {
+    for change in changed.read() {
+        unsettled.0.push_back(change.pos);
+        unsettled.0.push_back(change.pos.offset(0, 1, 0));
+    }
+}
+
+/// Gravity for blocks that [fall](rve_protocol::BlockDef::falls): one with
+/// nothing solid beneath it drops to the first footing below. The block
+/// above it is looked at in the next tick, so a column comes down one
+/// block per tick.
+fn settle(
+    mut unsettled: ResMut<Unsettled>,
+    mut terrain: ResMut<Terrain>,
+    mut changed: MessageWriter<BlockChanged>,
+    blocks: Res<Blocks>,
+) {
+    let registry = &blocks.registry;
+    for _ in 0..MAX_FALLS_PER_TICK {
+        let Some(pos) = unsettled.0.pop_front() else { break };
+        let Some(block) = terrain.voxels.block(pos) else { continue };
+        if !registry.get(block).is_some_and(|def| def.falls) {
+            continue;
+        }
+        let mut rest = pos;
+        // Unloaded ground counts as footing: nothing falls out of the world.
+        while terrain.voxels.block(rest.offset(0, -1, 0)).is_some_and(|below| !registry.is_solid(below)) {
+            rest = rest.offset(0, -1, 0);
+        }
+        if rest == pos {
+            continue;
+        }
+        let displaced = terrain.set_block(rest, block).unwrap_or(BlockId::AIR);
+        terrain.set_block(pos, BlockId::AIR);
+        changed.write(BlockChanged { pos, old: block, new: BlockId::AIR, cause: ChangeCause::Engine });
+        changed.write(BlockChanged { pos: rest, old: displaced, new: block, cause: ChangeCause::Engine });
     }
 }
 
@@ -601,6 +670,7 @@ fn publish(
         chunks_pending: (terrain.generating.len() + terrain.meshing) as u32,
         entities: stats.entities,
         mods: stats.mods,
+        machines: stats.machines,
         tick_micros: stats.tick_micros,
     };
     for (player, position, look) in &players {

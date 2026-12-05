@@ -31,10 +31,11 @@ use bevy_ecs::world::World;
 use rustc_hash::FxHashMap;
 use rve_protocol::{
     BlockId, Bytes, LogLevel,
+    calendar::Date,
     client::{ModInfo, ModStatus, SimToClient},
     decode, encode,
     manifest::{Manifest, Permissions},
-    modabi::{ABI_VERSION, Cause, ModCall, ModCommand, ModEvent, ModReply, PlayerInfo, StartReason, Topics},
+    modabi::{ABI_VERSION, Cause, Climate, ModCall, ModCommand, ModEvent, ModReply, PlayerInfo, StartReason, Topics},
 };
 
 use crate::{
@@ -43,6 +44,7 @@ use crate::{
         Blocks, ChangeCause, Clock, Look, ModCommands, ModEvents, ModId, ModRequest, ModRequests, Outbox, Player,
         Position, Stats, Terrain, WorldCommand, WorldEvent,
     },
+    machines::{Geology, RAINFALL_MM},
     manifest,
 };
 
@@ -641,6 +643,8 @@ fn address(event: &WorldEvent, me: ModId) -> Option<ModEvent> {
             cause: match e.cause {
                 ChangeCause::Player(id) => Cause::Player(id),
                 ChangeCause::Mod(id) => Cause::Mod { own: id == me },
+                ChangeCause::Machine(id) => Cause::Machine(id),
+                ChangeCause::Engine => Cause::Engine,
             },
         },
         WorldEvent::BlockUsed(e) => ModEvent::BlockUsed { player: e.player, pos: e.pos, block: e.block },
@@ -730,6 +734,15 @@ impl Host<'_> {
             ModCall::SurfaceHeight { x, z } => {
                 let registry = &self.world.resource::<Blocks>().registry;
                 ModReply::Height(self.world.resource::<Terrain>().surface_height(registry, x, z))
+            }
+            ModCall::Climate(pos) => {
+                let climate = self.world.resource::<Geology>().0.climate(pos.x, pos.y, pos.z);
+                let now = Date(self.world.resource::<Clock>().tick);
+                ModReply::Climate(Climate {
+                    temperature: climate.temperature + now.temperature_offset(),
+                    mean_temperature: climate.temperature,
+                    rainfall: climate.rainfall * RAINFALL_MM,
+                })
             }
             ModCall::Players => {
                 self.require(Permissions::PLAYERS)?;

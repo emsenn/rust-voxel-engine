@@ -12,6 +12,7 @@ use std::{
 use common::*;
 use rve_protocol::{
     BlockDef, BlockId, Bytes,
+    calendar::START_TICK,
     client::{Action, ClientToSim, ModStatus, SimToClient},
     manifest::{Manifest, Permissions},
     modabi::{Cause, ModCall, ModCommand, ModEvent, ModReply, SpawnEntity, StartReason, Topics},
@@ -120,7 +121,7 @@ fn a_crashing_mod_is_restarted_then_switched_off() {
     assert_eq!(errors(&msgs, "crasher").len(), 4, "each crash is logged");
 
     // The simulation itself is unaffected.
-    assert_eq!(last_snapshot(&msgs).tick, 30);
+    assert_eq!(last_snapshot(&msgs).tick, START_TICK + 30);
     assert_eq!(last_snapshot(&msgs).stats.mods, 0);
 }
 
@@ -308,7 +309,7 @@ fn timers_fire_on_the_tick_they_are_due_in_the_order_they_were_set() {
                 }
                 ModEvent::Tick { tick } => now = *tick,
                 ModEvent::Timer { token } => {
-                    fired.borrow_mut().push((now, *token));
+                    fired.borrow_mut().push((now - START_TICK, *token));
                     if *token == 30 {
                         // Timers can be chained.
                         api.send(ModCommand::SetTimer { delay: 2, token: 31 });

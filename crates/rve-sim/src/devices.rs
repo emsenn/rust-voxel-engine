@@ -82,6 +82,13 @@ impl DeviceBus {
         std::mem::take(&mut self.replies)
     }
 
+    /// The answer to one call, if it has arrived. For callers that share
+    /// the bus and must leave each other's answers alone.
+    pub fn take_reply(&mut self, call: u64) -> Option<Result<Datum, String>> {
+        let index = self.replies.iter().position(|(answered, _)| *answered == call)?;
+        Some(self.replies.remove(index).1)
+    }
+
     pub(crate) fn register(&mut self, block: BlockId, device: DeviceDef) {
         self.devices.insert(block, device);
     }

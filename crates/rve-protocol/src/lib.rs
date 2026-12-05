@@ -10,6 +10,7 @@
 
 extern crate alloc;
 
+pub mod calendar;
 pub mod client;
 pub mod manifest;
 pub mod modabi;
@@ -85,13 +86,29 @@ pub struct BlockDef {
     /// Using a block changes nothing by itself; it is reported to the mods
     /// watching the block.
     pub interactive: bool,
+    /// Whether the block drops when nothing solid is beneath it, like sand.
+    pub falls: bool,
+    /// How long the block takes to dig, in ticks, for whatever digs at a
+    /// finite speed (an in-game machine, say).
+    pub hardness: u8,
 }
 
 impl BlockDef {
     /// A solid, non-glowing block of a single colour.
     pub fn new(name: impl Into<String>, color: [u8; 3]) -> Self {
-        Self { name: name.into(), color, top_color: None, solid: true, glow: false, interactive: false }
+        Self {
+            name: name.into(),
+            color,
+            top_color: None,
+            solid: true,
+            glow: false,
+            interactive: false,
+            falls: false,
+            hardness: BlockDef::DEFAULT_HARDNESS,
+        }
     }
+
+    pub const DEFAULT_HARDNESS: u8 = 10;
 
     pub fn top(mut self, color: [u8; 3]) -> Self {
         self.top_color = Some(color);
@@ -110,6 +127,16 @@ impl BlockDef {
 
     pub fn interactive(mut self) -> Self {
         self.interactive = true;
+        self
+    }
+
+    pub fn falls(mut self) -> Self {
+        self.falls = true;
+        self
+    }
+
+    pub fn hardness(mut self, ticks: u8) -> Self {
+        self.hardness = ticks;
         self
     }
 

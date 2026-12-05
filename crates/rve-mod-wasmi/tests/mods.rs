@@ -6,6 +6,7 @@ use rve_actor::{Addr, System};
 use rve_mod_wasmi::{Limits, WasmiRuntime};
 use rve_protocol::{
     BlockId, BlockPos, Bytes, Datum, LogLevel,
+    calendar::START_TICK,
     client::{Action, ClientToSim, ModStatus, SimToClient, Snapshot},
     decode, encode,
     modabi::{ABI_VERSION, ModCall, ModCommand, ModEvent, ModReply, StartReason},
@@ -304,7 +305,7 @@ fn runaway_mods_are_stopped() {
         harness.load(wat(name, source));
         let msgs = harness.ticks(3);
         assert!(matches!(statuses(&msgs).last(), Some(ModStatus::Failed { .. })), "{name}: {:?}", statuses(&msgs));
-        assert_eq!(snapshots(&msgs).last().unwrap().tick, 3, "{name} stalled the simulation");
+        assert_eq!(snapshots(&msgs).last().unwrap().tick, START_TICK + 3, "{name} stalled the simulation");
     }
 }
 

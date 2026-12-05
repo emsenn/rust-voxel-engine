@@ -39,9 +39,12 @@ use std::sync::Arc;
 
 use rve_lisp::{Limits, Pid, Status, Value, Vm};
 
-pub use datum::{Datum, from_datum, to_datum};
+pub use datum::{from_datum, to_datum};
 pub use fs::{FileSystem, Rom, normalize};
 pub use rom::standard_rom;
+/// What device calls take and return, and what events carry: plain data
+/// with no ties to any machine's heap.
+pub use rve_protocol::Datum;
 pub use term::{COLORS, Cell, Terminal};
 
 /// A device as a program sees it.

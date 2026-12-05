@@ -21,12 +21,14 @@
 
 pub mod devices;
 mod ecs;
+pub mod machines;
 pub mod manifest;
 pub mod mods;
 mod sim;
 pub mod workers;
 
 pub use devices::{DeviceBus, DeviceDef};
+pub use machines::Machines;
 pub use mods::{HostSlot, ModError, ModHostApi, ModInstance, ModPolicy, ModRuntime, NoMods, grant_declared};
 pub use sim::{ClientId, Sim, SimConfig, SimMsg};
 

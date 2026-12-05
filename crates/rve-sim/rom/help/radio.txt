@@ -1,0 +1,36 @@
+RADIO
+
+Every Lodestone has a radio. It reaches machines within 96
+blocks, on any channel you like: a channel is just a number.
+
+  (radio/listen 7)               hear channel 7 in this process
+  (radio/send 7 [:dig 3])        send any data
+  (radio/receive)                wait for a message
+  (radio/receive 40)             ... for at most 40 ticks; nil
+  (radio/ignore 7)               stop hearing the channel
+
+A message arrives as a table:
+
+  {:channel 7 :from 12 :distance 31.4 :message [:dig 3]}
+
+:from is the sender's unit number, as (machine/id) gives it.
+A message sent in one tick is heard in the next. Nothing is
+kept for machines that are off or out of range, and anyone
+can listen: do not shout your secrets.
+
+A turtle that does what it is told:
+
+  (defn obey []
+    (radio/listen 7)
+    (while true
+      (let [order (:message (radio/receive))]
+        (try (radio/send 8 [:did order (eval order)])
+             (catch e (radio/send 8 [:failed order e]))))))
+
+  (spawn obey)
+
+and from a computer nearby:
+
+  (radio/listen 8)
+  (radio/send 7 '(turtle/tunnel 5))
+  (radio/receive)

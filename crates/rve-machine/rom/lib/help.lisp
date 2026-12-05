@@ -28,6 +28,7 @@
   (let [topic (str (or (first topic) "contents"))
         file (str "/rom/help/" topic ".txt")]
     (cond
+      (= topic "pages") (print (join "  " (help-pages)))
       (fs/exists? file) (page (fs/read file))
       (device/doc topic) (device-help topic)
       (bound? (symbol topic)) (doc topic)

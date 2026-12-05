@@ -45,6 +45,59 @@ pub enum ClientToSim {
     UnloadMod {
         id: String,
     },
+    /// Something done at the terminal of a machine the player has open. A
+    /// terminal is opened by using the machine's block.
+    Machine {
+        machine: u64,
+        input: MachineInput,
+    },
+}
+
+/// What a player can do at a machine's terminal.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum MachineInput {
+    /// A key that is not text: `"enter"`, `"backspace"`, `"left"`, `"f1"`,
+    /// or a chord such as `"ctrl-s"`.
+    Key(String),
+    /// Typed text.
+    Text(String),
+    /// Pasted text, delivered to the machine in one piece.
+    Paste(String),
+    /// Switch the machine on, or restart it. Memory is cleared and the disk
+    /// kept. In safe mode the machine ignores its owner's startup file.
+    Boot {
+        safe_mode: bool,
+    },
+    Shutdown,
+    /// Stop watching the terminal.
+    Close,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum MachinePower {
+    Off,
+    On,
+    /// Stopped by a fault; only a restart helps.
+    Halted,
+}
+
+/// What a machine's terminal shows.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Screen {
+    pub width: u16,
+    pub height: u16,
+    /// `width * height` characters, row by row.
+    pub text: String,
+    /// One byte per character: foreground colour in the low four bits,
+    /// background in the high four. Colours are the sixteen ANSI ones.
+    pub colors: Bytes,
+    /// Where the cursor is, if it is shown.
+    pub cursor: Option<(u16, u16)>,
+    pub power: MachinePower,
+    /// The name its owner gave the machine; may be empty.
+    pub label: String,
+    /// What the machine is: `"computer"` or `"turtle"`.
+    pub kind: String,
 }
 
 /// A mod's manifest, as shown to players.
@@ -96,6 +149,7 @@ pub struct SimStats {
     pub chunks_pending: u32,
     pub entities: u32,
     pub mods: u32,
+    pub machines: u32,
     /// Wall-clock cost of the last tick, in microseconds (0 if unknown).
     pub tick_micros: u32,
 }
@@ -143,5 +197,15 @@ pub enum SimToClient {
     ModStatus {
         id: String,
         status: ModStatus,
+    },
+    /// The screen of a machine whose terminal the player has open. Sent
+    /// when the terminal is opened and whenever the screen changes.
+    Terminal {
+        machine: u64,
+        screen: Screen,
+    },
+    /// The terminal was closed: the player asked, or the machine is gone.
+    TerminalClosed {
+        machine: u64,
     },
 }

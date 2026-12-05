@@ -12,6 +12,7 @@ change.
   help edit        the editor
   help processes   running several things at once
   help devices     using what is attached to the machine
+  help pages       every page, with those for your devices
   help system      what the hardware provides
   help recover     when you have broken something
 

@@ -8,6 +8,7 @@ use std::{cell::RefCell, rc::Rc};
 use rve_actor::{Addr, System};
 use rve_protocol::{
     BlockId, BlockPos, Bytes, LogLevel,
+    calendar::START_TICK,
     client::{ClientToSim, ModStatus, SimToClient, Snapshot, Target},
     decode, encode,
     modabi::{ModCall, ModCommand, ModEvent, ModReply},
@@ -59,7 +60,12 @@ impl Harness {
         let mut all = Vec::new();
         for _ in 0..200 {
             all.extend(self.ticks(1));
-            if all.iter().rev().find_map(snapshot).is_some_and(|s| s.stats.chunks_pending == 0 && s.tick > 2) {
+            if all
+                .iter()
+                .rev()
+                .find_map(snapshot)
+                .is_some_and(|s| s.stats.chunks_pending == 0 && s.tick > START_TICK + 2)
+            {
                 return all;
             }
         }

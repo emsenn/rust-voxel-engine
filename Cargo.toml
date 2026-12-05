@@ -7,6 +7,8 @@ default-members = [
     "crates/rve-protocol",
     "crates/rve-actor",
     "crates/rve-voxel",
+    "crates/rve-lisp",
+    "crates/rve-machine",
     "crates/rve-sim",
     "crates/rve-mod",
     "crates/rve-mod-wasmi",
@@ -28,6 +30,8 @@ type_complexity = "allow"
 rve-protocol = { path = "crates/rve-protocol" }
 rve-actor = { path = "crates/rve-actor" }
 rve-voxel = { path = "crates/rve-voxel" }
+rve-lisp = { path = "crates/rve-lisp" }
+rve-machine = { path = "crates/rve-machine" }
 rve-sim = { path = "crates/rve-sim" }
 rve-mod = { path = "crates/rve-mod" }
 rve-mod-wasmi = { path = "crates/rve-mod-wasmi" }

@@ -48,6 +48,11 @@
 ; a new one takes over the keyboard.
 (defn init []
   (each load ["/rom/lib/line.lisp" "/rom/lib/shell.lisp" "/rom/lib/help.lisp"])
+  ; A device may come with a library, named after the kind of device.
+  (each (fn [name kind]
+          (let [lib (str "/rom/lib/" kind ".lisp")]
+            (when (fs/exists? lib) (load lib))))
+        (devices))
   (banner)
   (when (and (not (machine/safe-mode?)) (fs/exists? "/startup.lisp"))
     (try (load "/startup.lisp")

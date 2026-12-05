@@ -2,6 +2,7 @@ use bevy_ecs::prelude::*;
 use rustc_hash::FxHashMap;
 use rve_actor::{Actor, Addr, Context};
 use rve_protocol::{
+    calendar::START_TICK,
     client::{ClientToSim, SimToClient},
     manifest::{Manifest, Permissions},
 };
@@ -12,8 +13,9 @@ use crate::{
     devices::DeviceBus,
     ecs::{
         self, BlockChanged, BlockUsed, Blocks, ChunkMeta, Clock, EntityExpired, Inbox, Input, ModCommands, ModEvents,
-        ModRequests, Outbox, SpawnPoint, Stats, Terrain,
+        ModRequests, Outbox, SpawnPoint, Stats, Terrain, Unsettled,
     },
+    machines::{Geology, Machines},
     mods::{ModHost, grant_declared},
     workers::{Mesher, MesherMsg, WorldGen, WorldGenMsg},
 };
@@ -95,6 +97,10 @@ impl Sim {
         world.init_resource::<ModEvents>();
         world.init_resource::<Stats>();
         world.init_resource::<DeviceBus>();
+        world.init_resource::<Unsettled>();
+        world.init_resource::<Machines>();
+        world.insert_resource(Geology(generator));
+        world.resource_mut::<Clock>().tick = START_TICK;
         world.init_resource::<Messages<BlockUsed>>();
         world.init_resource::<Messages<BlockChanged>>();
         world.init_resource::<Messages<EntityExpired>>();

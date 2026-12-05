@@ -65,7 +65,9 @@ pub enum Cause {
     Player(u32),
     /// A mod; `own` is true when it is the mod receiving the event.
     Mod { own: bool },
-    /// The engine itself.
+    /// The in-game machine with this id, e.g. a turtle that dug.
+    Machine(u64),
+    /// The world's own rules: a loose block that fell, say.
     Engine,
 }
 
@@ -241,6 +243,9 @@ pub enum ModCall {
         x: i32,
         z: i32,
     },
+    /// The climate at a position, at the current time of day and year. See
+    /// [`crate::calendar`] for what a tick count means as a date.
+    Climate(BlockPos),
     /// Permission: `players`.
     Players,
     /// Reads a value written with [`ModCommand::StorageSet`] by an earlier
@@ -267,6 +272,17 @@ pub struct PlayerInfo {
     pub dir: Vec3,
 }
 
+/// What the weather is like somewhere.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Climate {
+    /// Degrees Celsius, now.
+    pub temperature: f32,
+    /// Degrees Celsius, averaged over the year.
+    pub mean_temperature: f32,
+    /// Millimetres of rain a year.
+    pub rainfall: f32,
+}
+
 /// Engine → mod, the result of a [`ModCall`].
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ModReply {
@@ -277,6 +293,7 @@ pub enum ModReply {
     Height(Option<i32>),
     Players(Vec<PlayerInfo>),
     Bytes(Option<Bytes>),
+    Climate(Climate),
     /// The call was malformed or not permitted.
     Error(String),
 }

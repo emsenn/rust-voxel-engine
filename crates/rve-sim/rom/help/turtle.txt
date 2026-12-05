@@ -1,0 +1,42 @@
+TURTLE
+
+A turtle is a Lodestone on tracks. It moves one block at a
+time, digs what is in front of it, and builds with what it has
+dug. Everything it does takes time: a step takes eight ticks,
+a turn four, and digging as long as the block is hard.
+
+Moving             each returns true if the turtle moved
+  (turtle/forward) (turtle/back) (turtle/up) (turtle/down)
+  (turtle/left) (turtle/right)      quarter turns
+  (turtle/face :north)              turn to a compass point
+  (turtle/facing) (turtle/position)
+
+Working            WAY is :up, :down or :back; else ahead
+  (turtle/dig WAY)             the name of what was dug, or nil
+  (turtle/place "name" WAY)    true if the block was placed
+  (turtle/inspect WAY)         the name of the block, or nil
+  (turtle/inventory)           {"core:granite" 12 ...}
+  (turtle/has "core:coal_ore") how many it carries
+
+Prospecting
+  (turtle/scan)      counts every block within four blocks, by
+                     name. Ore lies in veins, and which ore
+                     depends on the rock: coal in sedimentary
+                     rock, copper and tin in metamorphic, iron
+                     in igneous.
+
+At the prompt the short form works too:   turtle/dig down
+
+A staircase down to bedrock is a few lines:
+
+  (defn stairs [n]
+    (dotimes [i n]
+      (turtle/dig) (turtle/forward)
+      (turtle/dig :up) (turtle/dig :down) (turtle/down)))
+
+  (turtle/tunnel 10) digs ten blocks ahead and clears what
+  falls in: sand and gravel do not stay where you leave them.
+
+A turtle that is dug up takes its disk and inventory with it
+to wherever lost things go. Label your turtles and keep
+copies of their programs.

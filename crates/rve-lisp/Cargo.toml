@@ -1,8 +1,9 @@
 [package]
 name = "rve-lisp"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish.workspace = true
 description = "A small Lisp for in-game machines: metered, memory-bounded, resumable, with processes and mailboxes."
 
 [dependencies]

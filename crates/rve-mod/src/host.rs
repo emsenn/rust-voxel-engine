@@ -1,6 +1,6 @@
 use rve_protocol::{
     BlockDef, BlockId, BlockPos, Bytes, Datum, LogLevel, decode, encode,
-    modabi::{MethodDoc, ModCall, ModCommand, ModReply, PlayerInfo, SpawnEntity, Topics},
+    modabi::{Climate, MethodDoc, ModCall, ModCommand, ModReply, PlayerInfo, SpawnEntity, Topics},
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -117,6 +117,16 @@ impl Host {
         match call(&ModCall::SurfaceHeight { x, z }) {
             ModReply::Height(height) => height,
             _ => None,
+        }
+    }
+
+    /// The climate at a position, at this time of day and year. Climate
+    /// is a property of the place, known even where the world is not
+    /// loaded. For the date itself, see [`crate::calendar`].
+    pub fn climate(&self, pos: BlockPos) -> Climate {
+        match call(&ModCall::Climate(pos)) {
+            ModReply::Climate(climate) => climate,
+            _ => Climate { temperature: 0.0, mean_temperature: 0.0, rainfall: 0.0 },
         }
     }
 

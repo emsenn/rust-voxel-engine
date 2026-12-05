@@ -61,8 +61,8 @@ mod rng;
 pub use host::Host;
 pub use rng::Rng;
 pub use rve_protocol::{
-    BlockDef, BlockId, BlockPos, Datum, LogLevel, Vec3,
-    modabi::{Cause, PlayerInfo, SpawnEntity, StartReason, Topics},
+    BlockDef, BlockId, BlockPos, Datum, LogLevel, Vec3, calendar,
+    modabi::{Cause, Climate, PlayerInfo, SpawnEntity, StartReason, Topics},
 };
 /// Re-exported so that mods can derive `Serialize` and `Deserialize` for the
 /// types they keep in [storage](Host::save) without choosing a version
@@ -71,8 +71,8 @@ pub use serde;
 
 pub mod prelude {
     pub use crate::{
-        BlockChange, BlockDef, BlockId, BlockPos, BlockUse, Cause, Datum, DeviceRequest, Expired, Host, Message, Mod,
-        PlayerInfo, Rng, SpawnEntity, StartReason, Topics, Vec3,
+        BlockChange, BlockDef, BlockId, BlockPos, BlockUse, Cause, Climate, Datum, DeviceRequest, Expired, Host,
+        Message, Mod, PlayerInfo, Rng, SpawnEntity, StartReason, Topics, Vec3,
     };
 }
 

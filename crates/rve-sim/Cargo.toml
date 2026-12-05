@@ -10,6 +10,7 @@ publish.workspace = true
 rve-protocol.workspace = true
 rve-actor.workspace = true
 rve-voxel.workspace = true
+rve-machine.workspace = true
 bevy_ecs.workspace = true
 rustc-hash.workspace = true
 
