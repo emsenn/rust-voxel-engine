@@ -1031,6 +1031,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rve-lisp"
+version = "0.1.0"
+dependencies = [
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "rve-mod"
 version = "0.1.0"
 dependencies = [
