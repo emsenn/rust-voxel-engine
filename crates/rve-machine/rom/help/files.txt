@@ -1,0 +1,35 @@
+FILES
+
+The disk keeps files when the machine is switched off. Memory
+does not: anything you only typed at the prompt is gone after a
+restart.
+
+  ls [dir]          list a directory
+  cd dir   pwd      change, show the current directory
+  cat file          show a file
+  edit file         edit a file
+  run file          evaluate a Lisp file
+  cp from to        copy
+  mv from to        move or rename
+  rm file           delete a file or a whole directory
+  mkdir dir         make a directory
+  free              memory and disk space
+
+/rom holds the system. It cannot be changed, but you can copy a
+file out of it and change the copy: a command in /bin is found
+before one of the same name in /rom/bin.
+
+  /rom/boot.lisp    the first thing the machine runs
+  /rom/lib          the prompt, the line reader, this manual
+  /rom/bin          the commands
+  /rom/help         the manual pages
+  /startup.lisp     yours: runs at every start
+
+From Lisp
+  (fs/read file)           the text, or nil
+  (fs/write file text)
+  (fs/list dir)            names; directories end in /
+  (fs/exists? p) (fs/dir? p) (fs/delete p) (fs/mkdir p)
+  (fs/free)                bytes left
+  (load file)              evaluate a file
+  (path name)              make a name absolute

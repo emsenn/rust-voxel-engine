@@ -371,7 +371,7 @@ impl Vm {
         self.global_by_symbol(symbol)
     }
 
-    fn global_by_symbol(&self, symbol: Symbol) -> Option<Value> {
+    pub(crate) fn global_by_symbol(&self, symbol: Symbol) -> Option<Value> {
         self.im.globals.get(symbol.0 as usize).copied().flatten()
     }
 

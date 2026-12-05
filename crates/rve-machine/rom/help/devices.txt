@@ -1,0 +1,18 @@
+DEVICES
+
+A machine acts on the world only through devices: whatever is
+built into it or placed against it. What is there depends on
+where the machine stands.
+
+  lsdev                       list what is attached
+  help NAME                   a device's own manual page
+  (devices)                   a table: name to kind
+  (device/call "name" :method arg ...)
+
+A call waits for the device. Moving or digging takes time; the
+call returns when the action is done. A device that is removed
+in the meantime makes the call fail with an error, which try
+can catch.
+
+Devices often come with a library that wraps their calls in
+ordinary functions; the device's page says so.

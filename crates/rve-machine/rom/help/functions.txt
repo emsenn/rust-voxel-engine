@@ -1,0 +1,42 @@
+BUILT-IN FUNCTIONS
+
+(doc NAME) describes the ones written in Lisp.
+
+Numbers
+  + - * /  quot rem mod  < <= > >= = not=
+  min max abs floor ceil round sqrt pow sin cos atan2
+  inc dec zero? pos? neg? even? odd?  int float
+  (rand)  0 to 1        (rand-int n)  0 to n-1
+
+Text
+  (str a b ...)        join as text
+  (pr-str x)           as it would be typed
+  (count s) (slice s from to) (index-of s part)
+  (split s sep) (join sep coll) (replace s from to)
+  (upper s) (lower s) (trim s)
+  (starts-with? s p) (ends-with? s p)
+  (pad-left x width) (pad-right x width)
+  (char-code s) (char n)
+
+Lists, vectors, tables
+  list vector table  vec seq  cons concat
+  first second rest last nth count empty?
+  get put! del! insert! push! pop! keys vals contains?
+  map filter reduce each some every? find
+  sort sort-by reverse range slice take drop
+  index-of copy update!
+
+Kinds of value
+  nil? number? int? float? string? symbol? keyword?
+  list? vector? table? fn?  (type x)
+
+Functions
+  apply partial comp identity
+
+Code
+  read-string read-all eval load-string macroexpand
+  symbol keyword name gensym bound? resolve
+  (globals)            every defined name
+
+Processes: see help processes
+The screen, the disk and devices: see help system

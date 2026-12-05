@@ -470,11 +470,12 @@ fn count(cx: &mut Cx<'_>, args: &[Value]) -> Result<Outcome> {
     } else if let Some(s) = heap.as_str(value) {
         s.chars().count()
     } else if let Some(items) = heap.list_to_vec(value) {
+        // The only kind that has to be walked.
+        cx.vm.charge(items.len() / 4);
         items.len()
     } else {
         bail!("cannot count a {}", heap.type_name(value));
     };
-    cx.vm.charge(n / 8);
     ok(Value::Int(n as i64))
 }
 
@@ -577,6 +578,23 @@ fn pop(cx: &mut Cx<'_>, args: &[Value]) -> Result<Outcome> {
         bail!("expected a vector, got {}", heap.type_name(args[0]));
     };
     ok(items.pop().unwrap_or(Value::Nil))
+}
+
+/// `(insert! vector i x)`: puts `x` at index `i`, moving the rest up.
+fn insert(cx: &mut Cx<'_>, args: &[Value]) -> Result<Outcome> {
+    let heap = cx.vm.heap_mut();
+    let at = index(heap, args[1])?;
+    let Some(items) = heap.as_vector_mut(args[0]) else {
+        bail!("expected a vector, got {}", heap.type_name(args[0]));
+    };
+    if at > items.len() {
+        bail!("index {at} is out of range");
+    }
+    items.insert(at, args[2]);
+    let moved = items.len() - at;
+    heap.grew(16);
+    cx.vm.charge(moved / 8);
+    ok(args[0])
 }
 
 /// `(del! coll key)`: remove a table key or a vector index.
@@ -931,6 +949,22 @@ fn name(cx: &mut Cx<'_>, args: &[Value]) -> Result<Outcome> {
     }
 }
 
+/// `(bound? 'name)`: whether a global of that name is defined.
+fn is_bound(cx: &mut Cx<'_>, args: &[Value]) -> Result<Outcome> {
+    match args[0] {
+        Value::Sym(symbol) => ok(Value::Bool(cx.vm.global_by_symbol(symbol).is_some())),
+        other => bail!("expected a symbol, got {}", cx.vm.heap().type_name(other)),
+    }
+}
+
+/// `(resolve 'name)`: the value of the global of that name, or `nil`.
+fn resolve(cx: &mut Cx<'_>, args: &[Value]) -> Result<Outcome> {
+    match args[0] {
+        Value::Sym(symbol) => ok(cx.vm.global_by_symbol(symbol).unwrap_or(Value::Nil)),
+        other => bail!("expected a symbol, got {}", cx.vm.heap().type_name(other)),
+    }
+}
+
 fn gensym(cx: &mut Cx<'_>, _: &[Value]) -> Result<Outcome> {
     let n = cx.vm.next_gensym();
     ok(Value::Sym(cx.vm.intern(&format!("g#{n}"))))
@@ -1181,6 +1215,7 @@ pub fn install(vm: &mut Vm) {
         ("put!", 3, Some(3), put),
         ("push!", 1, any, push),
         ("pop!", 1, Some(1), pop),
+        ("insert!", 3, Some(3), insert),
         ("del!", 2, Some(2), del),
         ("keys", 1, Some(1), keys),
         ("vals", 1, Some(1), vals),
@@ -1211,6 +1246,8 @@ pub fn install(vm: &mut Vm) {
         ("keyword", 1, Some(1), keyword),
         ("name", 1, Some(1), name),
         ("gensym", 0, Some(0), gensym),
+        ("bound?", 1, Some(1), is_bound),
+        ("resolve", 1, Some(1), resolve),
         ("read-string", 1, Some(1), read_string),
         ("read-all", 1, Some(1), read_all),
         ("complete?", 1, Some(1), is_complete),

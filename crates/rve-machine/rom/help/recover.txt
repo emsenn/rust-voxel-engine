@@ -1,0 +1,29 @@
+WHEN YOU HAVE BROKEN SOMETHING
+
+You are meant to change this machine, and sooner or later a
+change will stop it working. Nothing you can type will damage
+it for good.
+
+A program will not stop
+  Press ctrl-c. The process that has the keyboard is stopped
+  and a fresh prompt starts. What you had defined is still
+  there.
+
+The prompt itself is broken
+  Restart: the reboot button on the machine's frame, or
+  (machine/reboot). Memory is cleared; files are kept.
+
+It breaks again as soon as it starts
+  Your /startup.lisp, or something in /bin, is at fault. Use
+  the safe mode button. The machine starts without running
+  /startup.lisp, so you can edit or delete it:
+
+    rm /startup.lisp
+
+  /rom cannot be changed, so the original system is always
+  there to go back to. Delete your replacement in /bin and the
+  original command is used again.
+
+SYSTEM HALTED: out of memory
+  Restart. Something kept more data than the machine can hold;
+  free shows how much is in use.

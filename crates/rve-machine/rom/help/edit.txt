@@ -1,0 +1,20 @@
+THE EDITOR
+
+  edit file
+
+Arrows, home, end, page up and page down move. Enter keeps the
+indentation of the line it breaks. Tab inserts two spaces.
+
+  ctrl-s    save
+  ctrl-e    save, then evaluate the whole file
+  ctrl-q    leave (asks once if there are unsaved changes)
+
+ctrl-e is the quick way to work: change a function, press
+ctrl-e, and the running system has the new definition. The
+bottom line shows "evaluated", or the error.
+
+The editor is /rom/bin/edit.lisp, about 150 lines. To change
+how it behaves:
+
+  cp /rom/bin/edit.lisp /bin/edit.lisp
+  edit /bin/edit.lisp

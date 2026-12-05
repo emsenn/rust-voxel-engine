@@ -1,0 +1,13 @@
+[package]
+name = "rve-machine"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "The in-game computer: a Lisp machine with a terminal, a disk and a device bus."
+
+[dependencies]
+rve-lisp = { path = "../rve-lisp" }
+serde = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

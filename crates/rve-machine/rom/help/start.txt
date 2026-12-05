@@ -1,0 +1,35 @@
+YOUR FIRST FIVE MINUTES
+
+The prompt takes Lisp. Try:
+
+  > (+ 1 2)
+  3
+  > (defn square [x] (* x x))
+  > (map square [1 2 3])
+  [1 4 9]
+
+A line that does not start with a bracket is a command: a name
+and its arguments. These two do the same thing:
+
+  > ls /rom/bin
+  > (ls "/rom/bin")
+
+Type "programs" for the commands that came with the machine.
+
+To keep a program, put it in a file:
+
+  > edit hello.lisp
+
+  (defn hello [name]
+    (print "Hello," name))
+
+Press ctrl-e to save and evaluate it, ctrl-q to leave, then:
+
+  > hello world
+  Hello, world
+
+A file saved as /bin/NAME.lisp that defines NAME is loaded the
+first time you use it as a command. The file /startup.lisp, if
+there is one, runs every time the machine starts.
+
+A program that will not stop can be interrupted with ctrl-c.

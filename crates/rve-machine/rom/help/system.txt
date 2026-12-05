@@ -1,0 +1,38 @@
+WHAT THE HARDWARE PROVIDES
+
+Everything else is written in Lisp on top of these.
+
+Screen: columns and rows count from 0
+  (term/write x ...)     at the cursor; "\n" starts a new line
+  (term/clear) (term/clear-line)
+  (term/move col row) (term/pos) (term/size)
+  (term/color fg bg)     keywords; (term/color) reads them
+  (term/cursor true)     show or hide the cursor
+  (term/scroll n)
+  Colours: black red green yellow blue magenta cyan white gray
+  and bright-red ... bright-white.
+
+Keyboard: messages to the process that has the keyboard
+  [:char "a"]  [:key "enter"]  [:key "ctrl-s"]  [:paste "text"]
+  (read-line prompt) (read-key)
+  (focus! pid) (focus)   give away, find the keyboard
+  (trap-interrupt! true) get ctrl-c as a key, not a stop
+
+Disk: see help files
+
+Events
+  (subscribe :kind) (unsubscribe :kind)
+
+Devices: see help devices
+
+Machine
+  (machine/id) (machine/label) (machine/label "name")
+  (machine/uptime)       ticks since start
+  (machine/reboot) (machine/shutdown)
+  (memory)               [used limit] in bytes
+
+Limits
+  Memory and disk are finite: see free. A machine that runs out
+  of memory halts and must be restarted. Each machine gets a
+  fixed amount of work per tick; a busy program slows only its
+  own machine.

@@ -1,0 +1,40 @@
+PROCESSES
+
+The machine can run many things at once. Each is a process with
+a number and a mailbox. Processes share definitions and data,
+but take turns in short slices, so none can lock the others
+out.
+
+  (spawn f a b)        start (f a b) as a process; its number
+  (self)               this process
+  (send pid msg)       put a message in a mailbox
+  (receive)            wait for the next message
+  (receive :tag)       wait for [:tag ...]; leave the rest
+  (receive [:a :b])    either tag
+  (receive nil 20)     any message, or nil after 20 ticks
+  (sleep 20)           wait 20 ticks (one second)
+  (now)                ticks since the world began
+  (monitor pid)        be sent [:down pid reason] when it ends
+  (kill pid) (exit)    stop a process, stop this one
+  (alive? pid) (processes)
+  ps                   list them
+
+A worker that doubles what it is sent:
+
+  (defn doubler []
+    (let [msg (receive :double)]
+      (send (nth msg 1) [:result (* 2 (nth msg 2))]))
+    (doubler))
+
+  (def d (spawn doubler))
+  (send d [:double (self) 21])
+  (receive :result)                 ; [:result 42]
+
+A process that fails stops alone. The error appears on the
+screen, and anyone monitoring it is told why. The prompt itself
+is a process: if it dies, the machine starts another.
+
+Events from outside arrive as messages too. Keys go to the
+process that has the keyboard. For anything else, ask:
+
+  (subscribe :radio)           ; [:radio ...] now arrives here

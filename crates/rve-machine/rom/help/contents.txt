@@ -1,0 +1,21 @@
+LODESTONE LM-1  --  OPERATOR'S MANUAL
+
+Thank you for choosing a Lodestone. Your LM-1 is a Lisp
+machine: everything it does, from this manual viewer to the
+prompt you typed "help" at, is a Lisp program you can read and
+change.
+
+  help start       your first five minutes
+  help lisp        the language in one page
+  help functions   the built-in functions
+  help files       the disk, and commands that work on it
+  help edit        the editor
+  help processes   running several things at once
+  help devices     using what is attached to the machine
+  help system      what the hardware provides
+  help recover     when you have broken something
+
+To read about a single function:   (doc map)
+
+Lodestone Works accepts no liability for cave-ins, floods, or
+structures assembled by unattended machinery.

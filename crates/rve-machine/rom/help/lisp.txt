@@ -1,0 +1,52 @@
+THE LANGUAGE
+
+Data
+  42  -7  0xff  3.5        numbers
+  "text"                   string
+  :north                   keyword: a name for itself
+  nil  true  false         only nil and false count as false
+  (1 2 3)                  list
+  [1 2 3]                  vector: indexed, can grow
+  {:x 1 :y 2}              table: keys to values
+
+Naming things
+  (def limit 10)                    a global
+  (let [a 1 b (+ a 1)] ...)         locals
+  (set! a 5)                        change a variable
+  (defn area [w h] (* w h))         a function
+  (fn [x] (* x 2))                  a function without a name
+  (defn log [level & rest] ...)     rest takes the extra ones
+
+Deciding and repeating
+  (if test then else)
+  (when test ...)  (unless test ...)
+  (cond test1 a  test2 b  true c)
+  (case x  1 "one"  [2 3] "few"  "many")
+  (and a b)  (or a b)  (not a)
+  (while test ...)
+  (dotimes [i 10] ...)
+  (doseq [x coll] ...)
+  (for [x coll] (* x x))            a vector of results
+  A function that calls itself as its last step runs in
+  constant space, so recursion is a fine way to loop.
+
+Collections
+  (nth v 0)  (first v)  (rest v)  (count v)
+  (get t :x)  (:x t)                look up in a table
+  (put! t :x 1)  (del! t :x)        change a table
+  (push! v x)  (pop! v)             change a vector
+  (map f c)  (filter f c)  (reduce f init c)  (sort c)
+
+Errors
+  (error "it broke")                raise any value
+  (try (risky) (catch e (print e)))
+
+Code is data
+  '(+ 1 2)                          the list, not its value
+  (eval '(+ 1 2))                   3
+  `(a ~b ~@c)                       ~ inserts, ~@ splices
+  (defmacro unless [test & body]
+    `(if ~test nil (do ~@body)))
+  (macroexpand '(unless a b))
+
+More: help functions, help processes
