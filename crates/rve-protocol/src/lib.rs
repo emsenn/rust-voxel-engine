@@ -11,6 +11,7 @@
 extern crate alloc;
 
 pub mod client;
+pub mod manifest;
 pub mod modabi;
 
 use alloc::{string::String, vec::Vec};
@@ -80,12 +81,16 @@ pub struct BlockDef {
     pub solid: bool,
     /// Whether the block is drawn at full brightness, ignoring shading.
     pub glow: bool,
+    /// Whether a player who "places" against the block uses it instead.
+    /// Using a block changes nothing by itself; it is reported to the mods
+    /// watching the block.
+    pub interactive: bool,
 }
 
 impl BlockDef {
     /// A solid, non-glowing block of a single colour.
     pub fn new(name: impl Into<String>, color: [u8; 3]) -> Self {
-        Self { name: name.into(), color, top_color: None, solid: true, glow: false }
+        Self { name: name.into(), color, top_color: None, solid: true, glow: false, interactive: false }
     }
 
     pub fn top(mut self, color: [u8; 3]) -> Self {
@@ -101,6 +106,16 @@ impl BlockDef {
     pub fn non_solid(mut self) -> Self {
         self.solid = false;
         self
+    }
+
+    pub fn interactive(mut self) -> Self {
+        self.interactive = true;
+        self
+    }
+
+    /// The part of the name before the colon: the mod that owns the block.
+    pub fn namespace(&self) -> &str {
+        self.name.split_once(':').map_or("", |(namespace, _)| namespace)
     }
 }
 
@@ -120,6 +135,137 @@ pub struct Bytes(#[serde(with = "serde_bytes")] pub Vec<u8>);
 impl core::fmt::Debug for Bytes {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "Bytes({} bytes)", self.0.len())
+    }
+}
+
+/// A value in the vocabulary the engine shares with things that are not
+/// written against its Rust types: the arguments and results of device
+/// calls, and anything else that crosses into an in-game computer.
+///
+/// It is deliberately small. A [`Key`](Datum::Key) is a symbolic constant
+/// (`:ok`, `:north`), distinct from the text of a [`Str`](Datum::Str). A
+/// [`Map`](Datum::Map) keeps its entries in the order they were given.
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum Datum {
+    #[default]
+    Nil,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Key(String),
+    List(Vec<Datum>),
+    Map(Vec<(Datum, Datum)>),
+}
+
+impl Datum {
+    /// A [`Datum::Key`].
+    pub fn key(name: impl Into<String>) -> Self {
+        Datum::Key(name.into())
+    }
+
+    pub fn is_nil(&self) -> bool {
+        matches!(self, Datum::Nil)
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Datum::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_int(&self) -> Option<i64> {
+        match self {
+            Datum::Int(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    /// The value as a float; integers convert.
+    pub fn as_float(&self) -> Option<f64> {
+        match self {
+            Datum::Float(value) => Some(*value),
+            Datum::Int(value) => Some(*value as f64),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Datum::Str(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn as_key(&self) -> Option<&str> {
+        match self {
+            Datum::Key(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn as_list(&self) -> Option<&[Datum]> {
+        match self {
+            Datum::List(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    /// Looks up an entry of a [`Datum::Map`].
+    pub fn get(&self, key: &Datum) -> Option<&Datum> {
+        match self {
+            Datum::Map(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+}
+
+impl From<bool> for Datum {
+    fn from(value: bool) -> Self {
+        Datum::Bool(value)
+    }
+}
+
+impl From<i64> for Datum {
+    fn from(value: i64) -> Self {
+        Datum::Int(value)
+    }
+}
+
+impl From<i32> for Datum {
+    fn from(value: i32) -> Self {
+        Datum::Int(value.into())
+    }
+}
+
+impl From<f64> for Datum {
+    fn from(value: f64) -> Self {
+        Datum::Float(value)
+    }
+}
+
+impl From<&str> for Datum {
+    fn from(value: &str) -> Self {
+        Datum::Str(value.into())
+    }
+}
+
+impl From<String> for Datum {
+    fn from(value: String) -> Self {
+        Datum::Str(value)
+    }
+}
+
+impl<T: Into<Datum>> From<Vec<T>> for Datum {
+    fn from(items: Vec<T>) -> Self {
+        Datum::List(items.into_iter().map(Into::into).collect())
+    }
+}
+
+impl<T: Into<Datum>> From<Option<T>> for Datum {
+    fn from(value: Option<T>) -> Self {
+        value.map_or(Datum::Nil, Into::into)
     }
 }
 

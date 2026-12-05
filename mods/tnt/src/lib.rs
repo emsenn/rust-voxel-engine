@@ -1,54 +1,55 @@
 //! A block that explodes a moment after it is placed.
 //!
-//! Shows the world side of the mod interface: reacting to block changes,
-//! reading blocks, and editing many of them at once.
+//! Shows the world side of the mod interface: watching one block type,
+//! timers, reading blocks, and editing many of them at once.
 
 use rve_mod::prelude::*;
 
-const FUSE_TICKS: u64 = 40;
-const CHAIN_TICKS: u64 = 4;
+const FUSE_TICKS: u32 = 40;
+const CHAIN_TICKS: u32 = 4;
 const RADIUS: i32 = 4;
 
 #[derive(Default)]
 struct Tnt {
     tnt: BlockId,
-    /// Lit charges and the tick each goes off.
-    fuses: Vec<(BlockPos, u64)>,
-    now: u64,
+    /// Lit charges, each with the token of the timer that sets it off.
+    fuses: Vec<(u64, BlockPos)>,
+    next_token: u64,
     rng: Rng,
 }
 
 impl Mod for Tnt {
-    fn init(&mut self, host: &mut Host) {
+    fn start(&mut self, host: &mut Host, _reason: StartReason) {
         let def = BlockDef::new("tnt:tnt", [198, 48, 40]).top([232, 226, 210]);
         self.tnt = host.register_block(def).expect("register tnt");
-        host.subscribe(Topics::TICK | Topics::BLOCKS);
+        // Only changes that involve TNT are of interest, not every block
+        // edit in the world.
+        host.watch(self.tnt);
         host.log("ready: place TNT and stand back");
     }
 
-    fn tick(&mut self, host: &mut Host, tick: u64) {
-        self.now = tick;
-        let (due, waiting) = std::mem::take(&mut self.fuses).into_iter().partition(|(_, at)| *at <= tick);
-        self.fuses = waiting;
-        for (pos, _) in due {
-            // Someone may have dug the charge out before it went off.
-            if host.block(pos) == self.tnt {
-                self.explode(host, pos);
-            }
+    fn block_changed(&mut self, host: &mut Host, change: BlockChange) {
+        if change.new == self.tnt {
+            self.light(host, change.pos, FUSE_TICKS);
         }
     }
 
-    fn block_changed(&mut self, _host: &mut Host, change: BlockChange) {
-        if change.new == self.tnt {
-            self.light(change.pos, FUSE_TICKS);
+    fn timer(&mut self, host: &mut Host, token: u64) {
+        let Some(index) = self.fuses.iter().position(|(lit, _)| *lit == token) else { return };
+        let (_, pos) = self.fuses.swap_remove(index);
+        // Someone may have dug the charge out before it went off.
+        if host.block(pos) == self.tnt {
+            self.explode(host, pos);
         }
     }
 }
 
 impl Tnt {
-    fn light(&mut self, pos: BlockPos, delay: u64) {
-        if !self.fuses.iter().any(|(lit, _)| *lit == pos) {
-            self.fuses.push((pos, self.now + delay));
+    fn light(&mut self, host: &mut Host, pos: BlockPos, delay: u32) {
+        if !self.fuses.iter().any(|(_, lit)| *lit == pos) {
+            self.next_token += 1;
+            self.fuses.push((self.next_token, pos));
+            host.after(delay, self.next_token);
         }
     }
 
@@ -69,7 +70,7 @@ impl Tnt {
                     if block == self.tnt {
                         // Neighbouring charges go off in a chain rather
                         // than vanishing.
-                        self.light(pos, CHAIN_TICKS);
+                        self.light(host, pos, CHAIN_TICKS);
                         continue;
                     }
                     host.set_block(pos, BlockId::AIR);
@@ -93,4 +94,10 @@ impl Tnt {
     }
 }
 
-rve_mod::export!(Tnt);
+rve_mod::export! {
+    mod: Tnt,
+    id: "tnt",
+    name: "TNT",
+    description: "A block that explodes two seconds after it is placed.",
+    permissions: "blocks world entities",
+}

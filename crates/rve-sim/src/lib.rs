@@ -19,12 +19,15 @@
 //! actors in [`workers`], reached only by message so they can be moved to
 //! other threads.
 
+pub mod devices;
 mod ecs;
+pub mod manifest;
 pub mod mods;
 mod sim;
 pub mod workers;
 
-pub use mods::{HostSlot, ModError, ModHostApi, ModInstance, ModRuntime, NoMods};
+pub use devices::{DeviceBus, DeviceDef};
+pub use mods::{HostSlot, ModError, ModHostApi, ModInstance, ModPolicy, ModRuntime, NoMods, grant_declared};
 pub use sim::{ClientId, Sim, SimConfig, SimMsg};
 
 /// Length of one simulation step.

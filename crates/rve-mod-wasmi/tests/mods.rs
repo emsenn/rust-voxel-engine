@@ -5,10 +5,12 @@ use std::{cell::RefCell, path::PathBuf, process::Command, rc::Rc, sync::OnceLock
 use rve_actor::{Addr, System};
 use rve_mod_wasmi::{Limits, WasmiRuntime};
 use rve_protocol::{
-    BlockId, Bytes, LogLevel,
+    BlockId, BlockPos, Bytes, Datum, LogLevel,
     client::{Action, ClientToSim, ModStatus, SimToClient, Snapshot},
+    decode, encode,
+    modabi::{ABI_VERSION, ModCall, ModCommand, ModEvent, ModReply, StartReason},
 };
-use rve_sim::{Sim, SimConfig, SimMsg};
+use rve_sim::{ModHostApi, ModRuntime, Sim, SimConfig, SimMsg, manifest};
 
 /// Builds a mod crate for wasm32 and returns the bytes of its module.
 fn wasm(package: &str) -> Vec<u8> {
@@ -18,13 +20,19 @@ fn wasm(package: &str) -> Vec<u8> {
         let status = Command::new(env!("CARGO"))
             .current_dir(&root)
             .args(["build", "--release", "--target", "wasm32-unknown-unknown"])
-            .args(["-p", "fireworks", "-p", "tnt", "-p", "faulty"])
+            .args(["-p", "fireworks", "-p", "tnt", "-p", "faulty", "-p", "probe"])
             .status()
             .expect("run cargo");
         assert!(status.success(), "building the mods failed (is the wasm32-unknown-unknown target installed?)");
         root.join("target/wasm32-unknown-unknown/release")
     });
     std::fs::read(dir.join(format!("{package}.wasm"))).expect("read the built mod")
+}
+
+/// Assembles a module written in the text format, giving it a manifest.
+fn wat(id: &str, body: &str) -> Vec<u8> {
+    let source = format!(r#"(module (@custom "rve.manifest" "id = {id}\nversion = 1\napi = 2\n") {body})"#);
+    wat::parse_str(source).unwrap()
 }
 
 struct Harness {
@@ -49,8 +57,8 @@ impl Harness {
         self.sim.send(SimMsg::FromClient { client: 1, msg });
     }
 
-    fn load(&self, name: &str, wasm: Vec<u8>) {
-        self.send(ClientToSim::LoadMod { name: name.into(), wasm: Bytes(wasm) });
+    fn load(&self, wasm: Vec<u8>) {
+        self.send(ClientToSim::LoadMod { wasm: Bytes(wasm) });
     }
 
     fn ticks(&mut self, n: usize) -> Vec<SimToClient> {
@@ -78,6 +86,15 @@ fn statuses(msgs: &[SimToClient]) -> Vec<&ModStatus> {
         .collect()
 }
 
+fn logs(msgs: &[SimToClient]) -> Vec<(&str, LogLevel, &str)> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            SimToClient::Log { source, level, text } => Some((source.as_str(), *level, text.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
 fn block_named(msgs: &[SimToClient], name: &str) -> Option<BlockId> {
     msgs.iter().rev().find_map(|m| match m {
         SimToClient::Registry { blocks } => {
@@ -88,24 +105,45 @@ fn block_named(msgs: &[SimToClient], name: &str) -> Option<BlockId> {
 }
 
 #[test]
+fn the_sdk_embeds_the_manifest() {
+    let manifest = manifest::read(&wasm("tnt")).unwrap();
+    assert_eq!((manifest.id.as_str(), manifest.name.as_str(), manifest.api), ("tnt", "TNT", ABI_VERSION));
+    assert_eq!(manifest.version, env!("CARGO_PKG_VERSION"), "the version defaults to the crate's");
+    assert_eq!(manifest.description, "A block that explodes two seconds after it is placed.");
+    assert_eq!(manifest.permissions.names(), ["blocks", "world", "entities"]);
+    // A key given in `export!` overrides the default.
+    assert_eq!(manifest::read(&wasm("probe")).unwrap().version, "9.9.9");
+}
+
+#[test]
 fn fireworks_builds_pads_and_puts_on_a_show() {
     let mut harness = Harness::new(Limits::default());
-    harness.load("fireworks", wasm("fireworks"));
+    harness.load(wasm("fireworks"));
     let msgs = harness.ticks(260);
 
-    assert_eq!(statuses(&msgs), [&ModStatus::Loaded]);
+    let status = statuses(&msgs);
+    let [ModStatus::Loaded(info)] = status[..] else { panic!("{status:?}") };
+    assert_eq!((info.id.as_str(), info.name.as_str()), ("fireworks", "Fireworks"));
     assert!(block_named(&msgs, "fireworks:launcher").is_some());
-    assert!(msgs.iter().any(|m| matches!(m, SimToClient::Log { source, level: LogLevel::Info, text }
-            if source == "fireworks" && text.starts_with("ready"))),);
+    assert!(logs(&msgs).iter().any(|(source, level, text)| {
+        *source == "fireworks" && *level == LogLevel::Info && text.starts_with("ready")
+    }));
     // Rockets are single entities; a burst is seventy at once.
     let most = snapshots(&msgs).map(|s| s.entities.len()).max().unwrap();
     assert!(most >= 70, "no rocket ever burst (peak of {most} entities)");
+
+    // A reloaded mod finds its pads again in storage and carries on.
+    harness.load(wasm("fireworks"));
+    let msgs = harness.ticks(120);
+    assert!(matches!(statuses(&msgs)[..], [ModStatus::Loaded(_)]));
+    let most = snapshots(&msgs).skip(40).map(|s| s.entities.len()).max().unwrap();
+    assert!(most >= 70, "the show did not resume after a reload (peak of {most} entities)");
 }
 
 #[test]
 fn tnt_placed_by_a_player_blows_a_crater() {
     let mut harness = Harness::new(Limits::default());
-    harness.load("tnt", wasm("tnt"));
+    harness.load(wasm("tnt"));
     let msgs = harness.ticks(120);
     let tnt = block_named(&msgs, "tnt:tnt").expect("tnt registered");
     let spawn = msgs
@@ -122,11 +160,14 @@ fn tnt_placed_by_a_player_blows_a_crater() {
     harness.send(ClientToSim::Pose { pos: eye, dir: down });
     let before = snapshots(&harness.ticks(1)).last().unwrap().target.expect("ground in reach");
 
-    harness.send(ClientToSim::Interact { origin: eye, dir: down, action: Action::Place(tnt) });
+    harness.send(ClientToSim::Interact { origin: eye, dir: down, action: Action::Place(tnt), sneak: false });
     let placed = snapshots(&harness.ticks(2)).last().unwrap().target.unwrap();
     assert_eq!((placed.pos, placed.block), (before.pos.offset(0, 1, 0), tnt));
 
-    let msgs = harness.ticks(45);
+    // The fuse is a timer: nothing happens for a while, then everything.
+    let fuse = harness.ticks(30);
+    assert_eq!(snapshots(&fuse).last().unwrap().target, Some(placed));
+    let msgs = harness.ticks(15);
     let after = snapshots(&msgs).last().unwrap().target;
     assert!(
         after.is_none_or(|t| t.pos.y <= before.pos.y - 3 && t.block != tnt),
@@ -136,9 +177,9 @@ fn tnt_placed_by_a_player_blows_a_crater() {
 }
 
 #[test]
-fn a_panicking_mod_is_reported_and_restarted() {
+fn a_panicking_mod_is_reported_and_restarted_with_its_storage() {
     let mut harness = Harness::new(Limits::default());
-    harness.load("faulty", wasm("faulty"));
+    harness.load(wasm("faulty"));
     let msgs = harness.ticks(4);
 
     let status = statuses(&msgs);
@@ -146,8 +187,9 @@ fn a_panicking_mod_is_reported_and_restarted() {
     assert!(matches!(status[1], ModStatus::Restarted { .. }));
     // The panic message reaches players even though the handler's other
     // output was discarded.
-    assert!(msgs.iter().any(|m| matches!(m, SimToClient::Log { level: LogLevel::Error, text, .. }
-        if text.contains("third tick is unlucky"))));
+    assert!(logs(&msgs).iter().any(|(_, level, text)| {
+        *level == LogLevel::Error && text.contains("third tick is unlucky")
+    }));
     let announcements: Vec<_> = msgs
         .iter()
         .filter_map(|m| match m {
@@ -155,7 +197,10 @@ fn a_panicking_mod_is_reported_and_restarted() {
             _ => None,
         })
         .collect();
-    assert_eq!(announcements, ["faulty started", "faulty started"], "once per life, and nothing from the failed tick");
+    // Once per life and nothing from the failed tick. The count of lives is
+    // kept in storage: it survived the crash, and the failed handler's
+    // attempt to overwrite it did not.
+    assert_eq!(announcements, ["faulty started, life 1", "faulty started, life 2"]);
 
     // It keeps failing every third tick until the supervisor gives up.
     let msgs = harness.ticks(20);
@@ -163,56 +208,98 @@ fn a_panicking_mod_is_reported_and_restarted() {
     assert_eq!(snapshots(&msgs).last().unwrap().stats.mods, 0);
 }
 
-/// A mod written by hand, to check that the binary interface is what the
-/// documentation says and does not depend on the Rust SDK. On every event it
-/// sends the five bytes of `ModCommand::Log { level: Info, text: "hi" }`.
-const HANDWRITTEN: &str = r#"
-    (module
-      (import "rve" "send" (func $send (param i32 i32)))
-      (memory (export "memory") 1)
-      (data (i32.const 16) "\00\01\02hi")
-      (func (export "rve_alloc") (param i32) (result i32) (i32.const 1024))
-      (func (export "rve_receive") (param i32 i32)
-        (call $send (i32.const 16) (i32.const 5))))
-"#;
+#[test]
+fn messages_reach_a_mod_through_the_sdk() {
+    let mut harness = Harness::new(Limits::default());
+    harness.load(wasm("probe"));
+    let msgs = harness.ticks(3);
+    assert!(matches!(statuses(&msgs)[..], [ModStatus::Loaded(_)]), "{:?}", logs(&msgs));
+    assert_eq!(logs(&msgs), [("probe", LogLevel::Info, "heard 42 on probe:echo from probe")]);
+}
+
+/// Stands in for the engine when a mod is driven without a simulation.
+#[derive(Default)]
+struct FakeHost {
+    sent: Vec<ModCommand>,
+}
+
+impl ModHostApi for FakeHost {
+    fn send(&mut self, command: &[u8]) {
+        self.sent.push(decode(command).unwrap());
+    }
+
+    fn call(&mut self, request: &[u8]) -> Vec<u8> {
+        encode(&match decode(request).unwrap() {
+            ModCall::RegisterBlock(_) => ModReply::Block(BlockId(9)),
+            ModCall::BlockInfo(_) => {
+                ModReply::Def(Some(rve_protocol::BlockDef::new("probe:button", [0; 3]).interactive()))
+            }
+            ModCall::RegisterDevice { .. } => ModReply::Ok,
+            other => panic!("unexpected {other:?}"),
+        })
+    }
+}
+
+#[test]
+fn device_calls_are_answered_through_the_sdk() {
+    let mut instance = WasmiRuntime::default().instantiate(&wasm("probe")).unwrap();
+    let mut deliver = |event: ModEvent| {
+        let mut host = FakeHost::default();
+        instance.deliver(&encode(&event), &mut host).unwrap();
+        host.sent
+    };
+    deliver(ModEvent::Start { abi: ABI_VERSION, tick: 1, reason: StartReason::Loaded });
+
+    let pos = BlockPos::new(1, 2, 3);
+    let args = vec![Datum::Int(7), Datum::key("north"), Datum::List(vec!["x".into()])];
+    let sent = deliver(ModEvent::DeviceCall { call: 5, pos, method: "ping".into(), args: args.clone() });
+    assert_eq!(sent, [ModCommand::DeviceReply { call: 5, result: Ok(Datum::List(args)) }]);
+    let sent = deliver(ModEvent::DeviceCall { call: 6, pos, method: "fly".into(), args: vec![] });
+    assert_eq!(sent, [ModCommand::DeviceReply { call: 6, result: Err("a button cannot fly".into()) }]);
+
+    let sent = deliver(ModEvent::BlockUsed { player: 3, pos, block: BlockId(9) });
+    assert!(matches!(&sent[..], [ModCommand::Log { text, .. }] if text == "pressed by player 3"));
+}
 
 #[test]
 fn a_handwritten_module_speaks_the_documented_interface() {
+    // A mod written by hand, to check that the binary interface is what the
+    // documentation says and does not depend on the Rust SDK. On every event
+    // it sends the five bytes of `ModCommand::Log { level: Info, text: "hi" }`.
+    let handwritten = wat(
+        "byhand",
+        r#"
+        (import "rve" "send" (func $send (param i32 i32)))
+        (memory (export "memory") 1)
+        (data (i32.const 16) "\00\01\02hi")
+        (func (export "rve_alloc") (param i32) (result i32) (i32.const 1024))
+        (func (export "rve_receive") (param i32 i32)
+          (call $send (i32.const 16) (i32.const 5)))"#,
+    );
     let mut harness = Harness::new(Limits::default());
-    harness.load("byhand", wat::parse_str(HANDWRITTEN).unwrap());
+    harness.load(handwritten);
     let msgs = harness.ticks(2);
-    let logs: Vec<_> = msgs
-        .iter()
-        .filter_map(|m| match m {
-            SimToClient::Log { source, level, text } => Some((source.as_str(), *level, text.as_str())),
-            _ => None,
-        })
-        .collect();
-    // Only Init is delivered: the module never subscribed to ticks.
-    assert_eq!(logs, [("byhand", LogLevel::Info, "hi")]);
+    // Only Start is delivered: the module never subscribed to ticks.
+    assert_eq!(logs(&msgs), [("byhand", LogLevel::Info, "hi")]);
 }
 
 const SPINNING: &str = r#"
-    (module
-      (memory (export "memory") 1)
-      (func (export "rve_alloc") (param i32) (result i32) (i32.const 1024))
-      (func (export "rve_receive") (param i32 i32) (loop $forever (br $forever))))
-"#;
+    (memory (export "memory") 1)
+    (func (export "rve_alloc") (param i32) (result i32) (i32.const 1024))
+    (func (export "rve_receive") (param i32 i32) (loop $forever (br $forever)))"#;
 
 const GREEDY: &str = r#"
-    (module
-      (memory (export "memory") 1)
-      (func (export "rve_alloc") (param i32) (result i32) (i32.const 1024))
-      (func (export "rve_receive") (param i32 i32)
-        (if (i32.eq (memory.grow (i32.const 64)) (i32.const -1)) (then unreachable))))
-"#;
+    (memory (export "memory") 1)
+    (func (export "rve_alloc") (param i32) (result i32) (i32.const 1024))
+    (func (export "rve_receive") (param i32 i32)
+      (if (i32.eq (memory.grow (i32.const 64)) (i32.const -1)) (then unreachable)))"#;
 
 #[test]
 fn runaway_mods_are_stopped() {
     let limits = Limits { fuel_per_event: 100_000, memory_bytes: 1 << 20 };
     for (name, source) in [("spinning", SPINNING), ("greedy", GREEDY)] {
         let mut harness = Harness::new(limits);
-        harness.load(name, wat::parse_str(source).unwrap());
+        harness.load(wat(name, source));
         let msgs = harness.ticks(3);
         assert!(matches!(statuses(&msgs).last(), Some(ModStatus::Failed { .. })), "{name}: {:?}", statuses(&msgs));
         assert_eq!(snapshots(&msgs).last().unwrap().tick, 3, "{name} stalled the simulation");
@@ -222,10 +309,18 @@ fn runaway_mods_are_stopped() {
 #[test]
 fn modules_without_the_interface_are_rejected() {
     let mut harness = Harness::new(Limits::default());
-    harness.load("empty", wat::parse_str("(module)").unwrap());
-    harness.load("garbage", vec![0, 1, 2, 3]);
+    harness.load(wat("empty", ""));
+    harness.load(wat::parse_str("(module)").unwrap());
+    harness.load(vec![0, 1, 2, 3]);
     let msgs = harness.ticks(1);
-    let status = statuses(&msgs);
-    assert_eq!(status.len(), 2);
-    assert!(status.iter().all(|s| matches!(s, ModStatus::Failed { .. })));
+    let failures: Vec<_> = msgs
+        .iter()
+        .filter_map(|m| match m {
+            SimToClient::ModStatus { id, status: ModStatus::Failed { .. } } => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    // The first has a manifest but no code; the others cannot even say who
+    // they are.
+    assert_eq!(failures, ["empty", "?", "?"]);
 }

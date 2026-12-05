@@ -5,7 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use rve_protocol::{
     BlockId, BlockPos, Vec3,
     client::{Action, ClientToSim, EntityState, SimStats, SimToClient, Snapshot, Target},
-    modabi::ModCommand,
+    modabi::SpawnEntity,
 };
 use rve_voxel::{BlockRegistry, ChunkPos, PaddedChunk, VoxelWorld, raycast};
 
@@ -181,20 +181,27 @@ impl Outbox {
 }
 
 pub enum ModRequest {
-    Load { name: String, wasm: Vec<u8> },
-    Unload { name: String },
+    Load { wasm: Vec<u8> },
+    Unload { id: String },
 }
 
 #[derive(Resource, Default)]
 pub struct ModRequests(pub Vec<ModRequest>);
 
+/// A change to the world asked for by a mod.
+pub enum WorldCommand {
+    SetBlock { pos: BlockPos, block: BlockId },
+    Spawn(SpawnEntity),
+}
+
 /// World-changing commands queued by mods during the mod phase.
 #[derive(Resource, Default)]
-pub struct ModCommands(pub Vec<(ModId, ModCommand)>);
+pub struct ModCommands(pub Vec<(ModId, WorldCommand)>);
 
 /// Things that happened which mods may want to hear about.
 pub enum WorldEvent {
     BlockChanged(BlockChanged),
+    BlockUsed(BlockUsed),
     EntityExpired(EntityExpired),
     PlayerJoined(u32),
     PlayerLeft(u32),
@@ -224,6 +231,14 @@ pub struct BlockChanged {
     pub old: BlockId,
     pub new: BlockId,
     pub cause: ChangeCause,
+}
+
+/// A player used an interactive block.
+#[derive(Message, Clone, Copy)]
+pub struct BlockUsed {
+    pub player: u32,
+    pub pos: BlockPos,
+    pub block: BlockId,
 }
 
 #[derive(Message, Clone, Copy)]
@@ -256,6 +271,7 @@ fn receive_clients(
     mut mod_requests: ResMut<ModRequests>,
     mut mod_events: ResMut<ModEvents>,
     mut changed: MessageWriter<BlockChanged>,
+    mut used: MessageWriter<BlockUsed>,
     blocks: Res<Blocks>,
     spawn: Res<SpawnPoint>,
     mut players: Query<(Entity, &Player, &mut Position, &mut Look)>,
@@ -298,10 +314,18 @@ fn receive_clients(
                     }
                 }
             }
-            Input::Message(client, ClientToSim::Interact { origin, dir, action }) => {
+            Input::Message(client, ClientToSim::Interact { origin, dir, action, sneak }) => {
                 let registry = &blocks.registry;
                 let solid = |p| terrain.voxels.block(p).is_some_and(|b| registry.is_solid(b));
                 let Some(hit) = raycast(origin, dir, REACH, solid) else { continue };
+                let target = terrain.voxels.block(hit.pos).unwrap_or(BlockId::AIR);
+                if matches!(action, Action::Place(_))
+                    && !sneak
+                    && registry.get(target).is_some_and(|def| def.interactive)
+                {
+                    used.write(BlockUsed { player: client, pos: hit.pos, block: target });
+                    continue;
+                }
                 let (pos, block) = match action {
                     Action::Break => (hit.pos, BlockId::AIR),
                     Action::Place(block) if hit.previous != hit.pos && registry.contains(block) => {
@@ -315,11 +339,11 @@ fn receive_clients(
                     changed.write(BlockChanged { pos, old, new: block, cause: ChangeCause::Player(client) });
                 }
             }
-            Input::Message(_, ClientToSim::LoadMod { name, wasm }) => {
-                mod_requests.0.push(ModRequest::Load { name, wasm: wasm.0 });
+            Input::Message(_, ClientToSim::LoadMod { wasm }) => {
+                mod_requests.0.push(ModRequest::Load { wasm: wasm.0 });
             }
-            Input::Message(_, ClientToSim::UnloadMod { name }) => {
-                mod_requests.0.push(ModRequest::Unload { name });
+            Input::Message(_, ClientToSim::UnloadMod { id }) => {
+                mod_requests.0.push(ModRequest::Unload { id });
             }
         }
     }
@@ -329,10 +353,12 @@ fn receive_clients(
 /// tick and the input phase of this one.
 fn route_events(
     mut changed: MessageReader<BlockChanged>,
+    mut used: MessageReader<BlockUsed>,
     mut expired: MessageReader<EntityExpired>,
     mut mod_events: ResMut<ModEvents>,
 ) {
     mod_events.0.extend(changed.read().map(|e| WorldEvent::BlockChanged(*e)));
+    mod_events.0.extend(used.read().map(|e| WorldEvent::BlockUsed(*e)));
     mod_events.0.extend(expired.read().map(|e| WorldEvent::EntityExpired(*e)));
 }
 
@@ -347,7 +373,7 @@ fn apply_mod_commands(
     let mut entities = stats.entities;
     for (module, command) in queued.0.drain(..) {
         match command {
-            ModCommand::SetBlock { pos, block } => {
+            WorldCommand::SetBlock { pos, block } => {
                 if blocks.registry.contains(block)
                     && let Some(old) = terrain.set_block(pos, block)
                     && old != block
@@ -355,7 +381,7 @@ fn apply_mod_commands(
                     changed.write(BlockChanged { pos, old, new: block, cause: ChangeCause::Mod(module) });
                 }
             }
-            ModCommand::Spawn(spawn) => {
+            WorldCommand::Spawn(spawn) => {
                 let finite = spawn.pos.iter().chain(&spawn.vel).chain([&spawn.scale, &spawn.gravity]);
                 if entities >= MAX_ENTITIES || !finite.into_iter().all(|v| v.is_finite()) {
                     continue;
@@ -370,8 +396,6 @@ fn apply_mod_commands(
                     Owner { module, tag: spawn.tag },
                 ));
             }
-            // Handled by the mod host; they never reach the world.
-            ModCommand::Log { .. } | ModCommand::Subscribe(_) | ModCommand::Announce { .. } => {}
         }
     }
 }
