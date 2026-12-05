@@ -10,3 +10,6 @@ crate-type = ["cdylib"]
 
 [dependencies]
 rve-mod.workspace = true
+
+[lints]
+workspace = true

@@ -27,8 +27,7 @@ pub const VERTEX_SIZE: usize = 8;
 pub const QUAD_SIZE: usize = 4 * VERTEX_SIZE;
 
 /// Face normals, indexed by the value in the low bits of vertex byte 3.
-pub const NORMALS: [[i32; 3]; 6] =
-    [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+pub const NORMALS: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
 const UP: usize = 2;
 
@@ -47,10 +46,8 @@ struct Entry {
 
 impl MeshPalette {
     pub fn new(defs: &[BlockDef]) -> Self {
-        let entries = defs
-            .iter()
-            .map(|d| Entry { side: d.color, top: d.top_color.unwrap_or(d.color), glow: d.glow })
-            .collect();
+        let entries =
+            defs.iter().map(|d| Entry { side: d.color, top: d.top_color.unwrap_or(d.color), glow: d.glow }).collect();
         Self { entries }
     }
 
@@ -69,10 +66,10 @@ pub fn mesh(chunk: &PaddedChunk, palette: &MeshPalette) -> Vec<u8> {
     // One slice of faces at a time; 0 means "no face here".
     let mut mask = vec![0u32; N * N];
 
-    for normal in 0..6 {
+    for (normal, direction) in NORMALS.iter().enumerate() {
         let d = normal / 2;
         let (u, v) = ((d + 1) % 3, (d + 2) % 3);
-        let sign = NORMALS[normal][d];
+        let sign = direction[d];
         let at = |p: [i32; 3]| chunk.get(p[0], p[1], p[2]);
         let occludes = |p: [i32; 3]| !at(p).is_air();
 
@@ -207,11 +204,8 @@ mod tests {
             let sub = |a: &Vertex, b: &Vertex| [0, 1, 2].map(|i| a.pos[i] - b.pos[i]);
             for (i, j, k) in [(0, 1, 2), (0, 2, 3)] {
                 let (e1, e2) = (sub(&quad[j], &quad[i]), sub(&quad[k], &quad[i]));
-                let cross = [
-                    e1[1] * e2[2] - e1[2] * e2[1],
-                    e1[2] * e2[0] - e1[0] * e2[2],
-                    e1[0] * e2[1] - e1[1] * e2[0],
-                ];
+                let cross =
+                    [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
                 let n = NORMALS[quad[0].normal];
                 let dot = cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2];
                 assert!(dot > 0, "triangle faces away from its normal");
@@ -274,8 +268,7 @@ mod tests {
         chunk.set(10, 1, 10, STONE);
         let m = mesh(&chunk, &palette());
         assert_winding(&m);
-        let floor: Vec<_> =
-            quads(&m).into_iter().filter(|q| q[0].normal == UP && q[0].pos[1] == 1).collect();
+        let floor: Vec<_> = quads(&m).into_iter().filter(|q| q[0].normal == UP && q[0].pos[1] == 1).collect();
         assert!(floor.len() > 1, "occluded faces must not merge with open ones");
         let dark = floor.iter().flatten().filter(|v| v.ao < 3).count();
         assert!(dark > 0);

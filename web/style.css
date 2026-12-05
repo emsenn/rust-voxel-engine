@@ -1,0 +1,239 @@
+:root {
+  color-scheme: dark;
+  --panel: rgb(14 18 24 / 0.72);
+  --edge: rgb(255 255 255 / 0.14);
+  --text: #e9edf2;
+  --dim: #a3adba;
+  --accent: #ffd257;
+  --bad: #ff7a6b;
+  --good: #7fe08a;
+  font: 13px/1.45 ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #9ec7f0;
+  color: var(--text);
+}
+
+#view {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.panel {
+  position: fixed;
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  backdrop-filter: blur(6px);
+}
+
+code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+
+#crosshair {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  translate: -50% -50%;
+  pointer-events: none;
+  background:
+    linear-gradient(#fff, #fff) center / 2px 100% no-repeat,
+    linear-gradient(#fff, #fff) center / 100% 2px no-repeat;
+  mix-blend-mode: difference;
+}
+
+#stats {
+  top: 10px;
+  left: 10px;
+  min-width: 190px;
+  font-size: 12px;
+  color: var(--dim);
+  pointer-events: none;
+  white-space: pre;
+}
+
+#mods {
+  top: 10px;
+  right: 10px;
+  width: 230px;
+}
+
+#mods h2 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+#mod-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+#mod-list li {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 3px 0;
+}
+
+#mod-list .state { font-size: 11px; color: var(--good); }
+#mod-list .state.failed { color: var(--bad); }
+#mod-list .state.restarted { color: var(--accent); }
+#mod-list .empty { color: var(--dim); display: block; }
+
+#mod-list button {
+  font: inherit;
+  color: var(--dim);
+  background: none;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  padding: 0 6px;
+  cursor: pointer;
+}
+
+#mod-list button:hover { color: var(--text); border-color: var(--text); }
+
+.hint { margin: 8px 0 0; font-size: 11px; color: var(--dim); }
+
+#announce {
+  position: fixed;
+  top: 18%;
+  left: 50%;
+  translate: -50% 0;
+  padding: 8px 16px;
+  font-size: 16px;
+  font-weight: 600;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  opacity: 0;
+  transition: opacity 0.4s;
+  pointer-events: none;
+}
+
+#announce.shown { opacity: 1; }
+
+#log {
+  left: 10px;
+  bottom: 100px;
+  width: min(460px, 60vw);
+  max-height: 150px;
+  overflow: hidden;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+#log:empty { display: none; }
+#log li { overflow-wrap: anywhere; }
+#log .source { color: var(--dim); }
+#log .warn { color: var(--accent); }
+#log .error { color: var(--bad); }
+
+#hotbar {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: 14px;
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.slot {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border: 2px solid rgb(0 0 0 / 0.55);
+  border-radius: 6px;
+  box-shadow: inset 0 -10px 14px rgb(0 0 0 / 0.22);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.slot.glow { box-shadow: 0 0 10px 1px currentColor, inset 0 0 8px rgb(255 255 255 / 0.5); }
+.slot.selected { border-color: #fff; outline: 2px solid rgb(0 0 0 / 0.6); scale: 1.12; z-index: 1; }
+
+.slot .key {
+  position: absolute;
+  left: 3px;
+  top: 1px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 0 3px #000, 0 0 3px #000;
+}
+
+.slot .label {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  translate: -50% 0;
+  padding: 2px 8px;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  display: none;
+}
+
+.slot.selected .label { display: block; }
+
+#start {
+  left: 50%;
+  top: 50%;
+  translate: -50% 60px;
+  display: grid;
+  gap: 2px;
+  text-align: center;
+  color: var(--dim);
+  pointer-events: none;
+}
+
+#start strong { font-size: 16px; color: var(--text); }
+body.playing #start { display: none; }
+
+#fatal {
+  left: 50%;
+  top: 40%;
+  translate: -50% -50%;
+  max-width: 520px;
+  border-color: var(--bad);
+  white-space: pre-wrap;
+}
+
+body.dropping::after {
+  content: "Drop to load mod";
+  position: fixed;
+  inset: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  font-weight: 600;
+  background: rgb(14 18 24 / 0.6);
+  border: 2px dashed var(--accent);
+  border-radius: 10px;
+  pointer-events: none;
+}

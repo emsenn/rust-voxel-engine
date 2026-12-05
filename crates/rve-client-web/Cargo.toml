@@ -20,3 +20,6 @@ glam.workspace = true
 bytemuck.workspace = true
 wgpu.workspace = true
 web-sys = { workspace = true, features = ["console", "CssStyleDeclaration", "Document", "DomTokenList", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "MessageEvent", "MouseEvent", "Node", "Performance", "WheelEvent", "Window", "Worker", "WorkerOptions", "WorkerType"] }
+
+[lints]
+workspace = true

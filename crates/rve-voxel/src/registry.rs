@@ -49,8 +49,7 @@ impl BlockRegistry {
 
     /// Rebuilds a registry from the table sent over the wire.
     pub fn from_defs(defs: Vec<BlockDef>) -> Self {
-        let by_name =
-            defs.iter().enumerate().map(|(i, d)| (d.name.clone(), BlockId(i as u16))).collect();
+        let by_name = defs.iter().enumerate().map(|(i, d)| (d.name.clone(), BlockId(i as u16))).collect();
         Self { defs, by_name }
     }
 

@@ -55,8 +55,7 @@ pub use rve_protocol::{
 
 pub mod prelude {
     pub use crate::{
-        BlockChange, BlockDef, BlockId, BlockPos, Cause, Expired, Host, Mod, PlayerInfo, Rng, SpawnEntity,
-        Topics, Vec3,
+        BlockChange, BlockDef, BlockId, BlockPos, Cause, Expired, Host, Mod, PlayerInfo, Rng, SpawnEntity, Topics, Vec3,
     };
 }
 

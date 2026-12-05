@@ -248,7 +248,6 @@ pub fn simulate_schedule() -> Schedule {
     schedule
 }
 
-#[allow(clippy::too_many_arguments)]
 fn receive_clients(
     mut commands: Commands,
     mut inbox: ResMut<Inbox>,
@@ -282,10 +281,7 @@ fn receive_clients(
                     Some(client),
                     SimToClient::Welcome { player: client, spawn: spawn.0, tick_millis: TICK_MILLIS },
                 ));
-                outbox.clients.push((
-                    Some(client),
-                    SimToClient::Registry { blocks: blocks.registry.defs().to_vec() },
-                ));
+                outbox.clients.push((Some(client), SimToClient::Registry { blocks: blocks.registry.defs().to_vec() }));
                 // The newcomer has no geometry yet; have everything rebuilt.
                 for meta in terrain.meta.values_mut() {
                     meta.meshed = None;
@@ -385,9 +381,7 @@ fn physics(
     terrain: Res<Terrain>,
     blocks: Res<Blocks>,
 ) {
-    let solid = |p: Vec3| {
-        terrain.voxels.block(BlockPos::containing(p)).is_some_and(|b| blocks.registry.is_solid(b))
-    };
+    let solid = |p: Vec3| terrain.voxels.block(BlockPos::containing(p)).is_some_and(|b| blocks.registry.is_solid(b));
     for (mut position, mut velocity, gravity) in &mut bodies {
         if let Some(gravity) = gravity {
             velocity.0[1] -= gravity.0 * TICK_SECONDS;
@@ -510,7 +504,7 @@ fn stream_chunks(
         }
     }
 
-    if clock.tick % UNLOAD_INTERVAL == 0 && !anchors.is_empty() {
+    if clock.tick.is_multiple_of(UNLOAD_INTERVAL) && !anchors.is_empty() {
         let wanted = |pos: ChunkPos| {
             anchors.iter().any(|&(center, radius)| {
                 let (dx, dy, dz) = (pos.x - center.x, pos.y - center.y, pos.z - center.z);
@@ -548,7 +542,6 @@ fn mesh_is_empty(voxels: &VoxelWorld, pos: ChunkPos) -> bool {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn publish(
     clock: Res<Clock>,
     mut blocks: ResMut<Blocks>,
@@ -589,10 +582,8 @@ fn publish(
     for (player, position, look) in &players {
         let registry = &blocks.registry;
         let solid = |p| terrain.voxels.block(p).is_some_and(|b| registry.is_solid(b));
-        let target = raycast(position.0, look.0, REACH, solid).map(|hit| Target {
-            pos: hit.pos,
-            block: terrain.voxels.block(hit.pos).unwrap_or(BlockId::AIR),
-        });
+        let target = raycast(position.0, look.0, REACH, solid)
+            .map(|hit| Target { pos: hit.pos, block: terrain.voxels.block(hit.pos).unwrap_or(BlockId::AIR) });
         let snapshot = Snapshot { tick: clock.tick, entities: entities.clone(), target, stats: sim_stats };
         outbox.clients.push((Some(player.client), SimToClient::Snapshot(snapshot)));
     }

@@ -46,7 +46,7 @@ impl Mod for Fireworks {
         }
         for (index, pad) in self.pads.iter().enumerate() {
             // Stagger the pads so they do not all fire on the same tick.
-            if (tick + index as u64 * 17) % INTERVAL != 0 {
+            if !(tick + index as u64 * 17).is_multiple_of(INTERVAL) {
                 continue;
             }
             let color = self.rng.below(self.sparks.len() as u32);

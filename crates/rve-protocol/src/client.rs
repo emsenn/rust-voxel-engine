@@ -20,13 +20,27 @@ pub enum Action {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ClientToSim {
     /// First message. `view_radius` is in chunks.
-    Hello { view_radius: u8 },
+    Hello {
+        view_radius: u8,
+    },
     /// Where the player is and where they look. Movement is client-driven.
-    Pose { pos: Vec3, dir: Vec3 },
-    Interact { origin: Vec3, dir: Vec3, action: Action },
+    Pose {
+        pos: Vec3,
+        dir: Vec3,
+    },
+    Interact {
+        origin: Vec3,
+        dir: Vec3,
+        action: Action,
+    },
     /// Loads a mod, replacing a loaded mod of the same name.
-    LoadMod { name: String, wasm: Bytes },
-    UnloadMod { name: String },
+    LoadMod {
+        name: String,
+        wasm: Bytes,
+    },
+    UnloadMod {
+        name: String,
+    },
 }
 
 /// Lifecycle of a mod, as reported to clients.
@@ -35,9 +49,13 @@ pub enum ModStatus {
     Loaded,
     Unloaded,
     /// The mod trapped and was restarted with fresh state.
-    Restarted { reason: String },
+    Restarted {
+        reason: String,
+    },
     /// The mod failed to load, or crashed too often to keep restarting.
-    Failed { reason: String },
+    Failed {
+        reason: String,
+    },
 }
 
 /// One drawable entity. Clients interpolate between snapshots by `id`.
@@ -76,15 +94,36 @@ pub struct Snapshot {
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum SimToClient {
-    Welcome { player: u32, spawn: Vec3, tick_millis: u32 },
+    Welcome {
+        player: u32,
+        spawn: Vec3,
+        tick_millis: u32,
+    },
     /// The complete block table, indexed by [`BlockId`]. Sent when it changes.
-    Registry { blocks: Vec<BlockDef> },
+    Registry {
+        blocks: Vec<BlockDef>,
+    },
     /// Geometry of one chunk, replacing any earlier mesh for it. See
     /// `rve_voxel::mesh` for the vertex layout. An empty mesh removes it.
-    ChunkMesh { pos: [i32; 3], vertices: Bytes },
-    ChunkUnload { pos: [i32; 3] },
+    ChunkMesh {
+        pos: [i32; 3],
+        vertices: Bytes,
+    },
+    ChunkUnload {
+        pos: [i32; 3],
+    },
     Snapshot(Snapshot),
-    Log { source: String, level: LogLevel, text: String },
-    Announce { source: String, text: String },
-    ModStatus { name: String, status: ModStatus },
+    Log {
+        source: String,
+        level: LogLevel,
+        text: String,
+    },
+    Announce {
+        source: String,
+        text: String,
+    },
+    ModStatus {
+        name: String,
+        status: ModStatus,
+    },
 }

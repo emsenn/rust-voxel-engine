@@ -7,8 +7,8 @@ use rve_voxel::{BlockRegistry, Chunk, ChunkPos, mesh::MeshPalette, worldgen::Gen
 use crate::{
     ModRuntime,
     ecs::{
-        self, BlockChanged, Blocks, ChunkMeta, Clock, EntityExpired, Inbox, Input, ModCommands, ModEvents,
-        ModRequests, Outbox, SpawnPoint, Stats, Terrain,
+        self, BlockChanged, Blocks, ChunkMeta, Clock, EntityExpired, Inbox, Input, ModCommands, ModEvents, ModRequests,
+        Outbox, SpawnPoint, Stats, Terrain,
     },
     mods::ModHost,
     workers::{Mesher, MesherMsg, WorldGen, WorldGenMsg},
@@ -20,15 +20,30 @@ pub type ClientId = u32;
 pub enum SimMsg {
     /// A client is reachable at `addr`. It should introduce itself with
     /// [`ClientToSim::Hello`].
-    Connect { client: ClientId, addr: Addr<SimToClient> },
-    Disconnect { client: ClientId },
-    FromClient { client: ClientId, msg: ClientToSim },
+    Connect {
+        client: ClientId,
+        addr: Addr<SimToClient>,
+    },
+    Disconnect {
+        client: ClientId,
+    },
+    FromClient {
+        client: ClientId,
+        msg: ClientToSim,
+    },
     /// Advance the world by one step. The embedder sends this on a timer.
     Tick,
     /// Result of a [`WorldGenMsg::Generate`] job.
-    Generated { pos: ChunkPos, chunk: Chunk },
+    Generated {
+        pos: ChunkPos,
+        chunk: Chunk,
+    },
     /// Result of a [`MesherMsg::Mesh`] job.
-    Meshed { pos: ChunkPos, revision: u32, vertices: Vec<u8> },
+    Meshed {
+        pos: ChunkPos,
+        revision: u32,
+        vertices: Vec<u8>,
+    },
 }
 
 pub struct SimConfig {

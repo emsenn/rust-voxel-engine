@@ -4,8 +4,9 @@ use std::{cell::RefCell, rc::Rc};
 
 use rve_actor::{Addr, System};
 use rve_protocol::{
-    BlockDef, BlockId, BlockPos, decode, encode,
+    BlockDef, BlockId, BlockPos,
     client::{Action, ClientToSim, ModStatus, SimToClient, Snapshot},
+    decode, encode,
     modabi::{Cause, ModCall, ModCommand, ModEvent, ModReply, SpawnEntity, Topics},
 };
 use rve_sim::{ModError, ModHostApi, ModInstance, ModRuntime, NoMods, Sim, SimConfig, SimMsg};
@@ -172,8 +173,7 @@ impl ModInstance for Lamp {
                 let ModReply::Players(players) = call(host, ModCall::Players) else { panic!() };
                 let Some(player) = players.first() else { return Ok(()) };
                 let here = BlockPos::containing(player.pos);
-                let ModReply::Height(Some(ground)) = call(host, ModCall::SurfaceHeight { x: here.x, z: here.z })
-                else {
+                let ModReply::Height(Some(ground)) = call(host, ModCall::SurfaceHeight { x: here.x, z: here.z }) else {
                     return Ok(()); // terrain still loading
                 };
                 let spot = BlockPos::new(here.x, ground + 1, here.z);
@@ -213,7 +213,9 @@ fn a_mod_registers_blocks_edits_the_world_and_spawns_entities() {
     let mut msgs = harness.settle();
     msgs.extend(harness.ticks(20));
 
-    assert!(msgs.iter().any(|m| matches!(m, SimToClient::ModStatus { name, status: ModStatus::Loaded } if name == "lamp")));
+    assert!(
+        msgs.iter().any(|m| matches!(m, SimToClient::ModStatus { name, status: ModStatus::Loaded } if name == "lamp"))
+    );
     let lamp = msgs
         .iter()
         .rev()

@@ -1,0 +1,83 @@
+//! The simulation, hosted in a dedicated Web Worker.
+//!
+//! This crate is glue: it builds the actor system, connects it to the page
+//! through `postMessage`, drives it from a timer, and runs mods on the
+//! browser's own WebAssembly engine. All behaviour lives in `rve-sim`.
+
+mod mods;
+
+use js_sys::{Array, Uint8Array};
+use rve_actor::{Addr, System};
+use rve_protocol::{
+    client::{ClientToSim, SimToClient},
+    decode, encode,
+};
+use rve_sim::{Sim, SimConfig, SimMsg, TICK_MILLIS};
+use wasm_bindgen::prelude::*;
+use web_sys::{DedicatedWorkerGlobalScope, MessageEvent};
+
+/// The page is the only client of an in-browser simulation.
+const LOCAL_CLIENT: u32 = 1;
+/// How long the actors may run before control returns to the worker's event
+/// loop, so that incoming messages are picked up promptly.
+const SLICE_MILLIS: f64 = 10.0;
+const PUMP_INTERVAL_MILLIS: i32 = 2;
+
+/// Starts the simulation. Called once by the worker script.
+#[wasm_bindgen]
+pub fn start(seed: u32) -> Result<(), JsValue> {
+    console_error_panic_hook::set_once();
+    let scope: DedicatedWorkerGlobalScope = js_sys::global().unchecked_into();
+    let performance = scope.performance().ok_or("no performance clock")?;
+
+    let mut system = System::new();
+    let clock = performance.clone();
+    let sim = system.spawn(Sim::new(SimConfig { seed }, Box::new(mods::WebRuntime)).with_clock(move || clock.now()));
+
+    // Simulation → page. The address looks like any other to the simulation;
+    // behind it, messages are encoded and their buffer is transferred, not
+    // copied, to the main thread.
+    let page = scope.clone();
+    let client = Addr::from_fn(move |msg: SimToClient| {
+        let buffer = Uint8Array::from(encode(&msg).as_slice()).buffer();
+        if let Err(error) = page.post_message_with_transfer(&buffer, &Array::of1(&buffer)) {
+            web_sys::console::error_2(&"could not post to the page".into(), &error);
+        }
+    });
+    sim.send(SimMsg::Connect { client: LOCAL_CLIENT, addr: client });
+
+    // Page → simulation.
+    let inbound = sim.clone();
+    let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+        match decode::<ClientToSim>(&Uint8Array::new(&event.data()).to_vec()) {
+            Ok(msg) => inbound.send(SimMsg::FromClient { client: LOCAL_CLIENT, msg }),
+            Err(error) => web_sys::console::warn_1(&format!("ignored a message from the page: {error}").into()),
+        }
+    });
+    scope.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+    on_message.forget();
+
+    // The driver: send a tick when one is due, then run the actors for a
+    // bounded slice. Terrain generation and meshing fill whatever time the
+    // ticks leave over.
+    let tick = f64::from(TICK_MILLIS);
+    let mut next_tick = performance.now();
+    let pump = Closure::<dyn FnMut()>::new(move || {
+        let now = performance.now();
+        if now >= next_tick {
+            sim.send(SimMsg::Tick);
+            next_tick += tick;
+            // After a long stall (a background tab, a debugger), skip the
+            // missed ticks instead of replaying them in a burst.
+            if next_tick < now - 5.0 * tick {
+                next_tick = now + tick;
+            }
+        }
+        let deadline = now + SLICE_MILLIS;
+        system.pump_while(|| performance.now() < deadline);
+    });
+    scope
+        .set_interval_with_callback_and_timeout_and_arguments_0(pump.as_ref().unchecked_ref(), PUMP_INTERVAL_MILLIS)?;
+    pump.forget();
+    Ok(())
+}

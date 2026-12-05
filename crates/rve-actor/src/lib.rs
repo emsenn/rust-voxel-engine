@@ -248,10 +248,10 @@ impl System {
         let Some(slot) = self.spawner.shared.ready.borrow_mut().pop_front() else {
             return false;
         };
-        if let Some(cell) = self.actors[slot].as_mut() {
-            if !cell.step(&self.spawner) {
-                self.actors[slot] = None;
-            }
+        if let Some(cell) = self.actors[slot].as_mut()
+            && !cell.step(&self.spawner)
+        {
+            self.actors[slot] = None;
         }
         true
     }

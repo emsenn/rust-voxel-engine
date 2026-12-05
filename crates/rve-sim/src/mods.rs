@@ -21,8 +21,8 @@ use rve_protocol::{
 };
 
 use crate::ecs::{
-    Blocks, ChangeCause, Clock, Look, ModCommands, ModEvents, ModId, ModRequest, ModRequests, Outbox,
-    Player, Position, Stats, Terrain, WorldEvent,
+    Blocks, ChangeCause, Clock, Look, ModCommands, ModEvents, ModId, ModRequest, ModRequests, Outbox, Player, Position,
+    Stats, Terrain, WorldEvent,
 };
 
 /// Restarts allowed before a crashing mod is switched off.
@@ -169,8 +169,7 @@ impl ModHost {
         for index in 0..self.mods.len() {
             self.drain(world, index, tick);
         }
-        world.resource_mut::<Stats>().mods =
-            self.mods.iter().filter(|slot| slot.instance.is_some()).count() as u32;
+        world.resource_mut::<Stats>().mods = self.mods.iter().filter(|slot| slot.instance.is_some()).count() as u32;
     }
 
     fn load(&mut self, world: &mut World, name: String, wasm: Vec<u8>, tick: u64) {
@@ -260,10 +259,9 @@ impl ModHost {
                         });
                     }
                     ModCommand::Announce { text } => {
-                        world.resource_mut::<Outbox>().broadcast(SimToClient::Announce {
-                            source: slot.name.clone(),
-                            text: truncate(text),
-                        });
+                        world
+                            .resource_mut::<Outbox>()
+                            .broadcast(SimToClient::Announce { source: slot.name.clone(), text: truncate(text) });
                     }
                     command => world.resource_mut::<ModCommands>().0.push((slot.id, command)),
                 }
@@ -317,9 +315,7 @@ fn address(event: &WorldEvent, me: ModId) -> Option<ModEvent> {
                 ChangeCause::Mod(id) => Cause::Mod { own: id == me },
             },
         },
-        WorldEvent::EntityExpired(e) if e.owner == me => {
-            ModEvent::EntityExpired { tag: e.tag, pos: e.pos, vel: e.vel }
-        }
+        WorldEvent::EntityExpired(e) if e.owner == me => ModEvent::EntityExpired { tag: e.tag, pos: e.pos, vel: e.vel },
         WorldEvent::EntityExpired(_) => return None,
         WorldEvent::PlayerJoined(player) => ModEvent::PlayerJoined { player: *player },
         WorldEvent::PlayerLeft(player) => ModEvent::PlayerLeft { player: *player },

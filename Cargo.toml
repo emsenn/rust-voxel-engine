@@ -19,6 +19,11 @@ edition = "2024"
 rust-version = "1.90"
 publish = false
 
+[workspace.lints.clippy]
+# ECS systems take many parameters and query tuples by nature.
+too_many_arguments = "allow"
+type_complexity = "allow"
+
 [workspace.dependencies]
 rve-protocol = { path = "crates/rve-protocol" }
 rve-actor = { path = "crates/rve-actor" }

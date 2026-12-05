@@ -54,11 +54,7 @@ pub const fn local_index(x: usize, y: usize, z: usize) -> usize {
 /// Splits a block position into its chunk and the index within that chunk.
 #[inline]
 pub const fn split(block: BlockPos) -> (ChunkPos, usize) {
-    let index = local_index(
-        (block.x & MASK) as usize,
-        (block.y & MASK) as usize,
-        (block.z & MASK) as usize,
-    );
+    let index = local_index((block.x & MASK) as usize, (block.y & MASK) as usize, (block.z & MASK) as usize);
     (ChunkPos::containing(block), index)
 }
 

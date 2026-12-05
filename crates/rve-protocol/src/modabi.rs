@@ -129,13 +129,21 @@ pub struct SpawnEntity {
 /// Mod → engine, applied after every mod has handled the tick's events.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum ModCommand {
-    Log { level: LogLevel, text: String },
+    Log {
+        level: LogLevel,
+        text: String,
+    },
     /// Replaces the set of topics the mod receives.
     Subscribe(Topics),
-    SetBlock { pos: BlockPos, block: BlockId },
+    SetBlock {
+        pos: BlockPos,
+        block: BlockId,
+    },
     Spawn(SpawnEntity),
     /// Shows a line of text to every player.
-    Announce { text: String },
+    Announce {
+        text: String,
+    },
 }
 
 /// Mod → engine, answered before `call` returns.
@@ -147,7 +155,10 @@ pub enum ModCall {
     /// Air if the position is not loaded.
     GetBlock(BlockPos),
     /// Height of the highest solid block in a column, if it is loaded.
-    SurfaceHeight { x: i32, z: i32 },
+    SurfaceHeight {
+        x: i32,
+        z: i32,
+    },
     Players,
 }
 

@@ -95,10 +95,8 @@ fn fireworks_builds_pads_and_puts_on_a_show() {
 
     assert_eq!(statuses(&msgs), [&ModStatus::Loaded]);
     assert!(block_named(&msgs, "fireworks:launcher").is_some());
-    assert!(
-        msgs.iter().any(|m| matches!(m, SimToClient::Log { source, level: LogLevel::Info, text }
-            if source == "fireworks" && text.starts_with("ready"))),
-    );
+    assert!(msgs.iter().any(|m| matches!(m, SimToClient::Log { source, level: LogLevel::Info, text }
+            if source == "fireworks" && text.starts_with("ready"))),);
     // Rockets are single entities; a burst is seventy at once.
     let most = snapshots(&msgs).map(|s| s.entities.len()).max().unwrap();
     assert!(most >= 70, "no rocket ever burst (peak of {most} entities)");

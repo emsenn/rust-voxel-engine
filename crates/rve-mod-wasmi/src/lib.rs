@@ -10,7 +10,9 @@
 
 use rve_protocol::modabi::IMPORT_MODULE;
 use rve_sim::{HostSlot, ModError, ModHostApi, ModInstance, ModRuntime};
-use wasmi::{Caller, Config, Engine, Extern, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc};
+use wasmi::{
+    Caller, Config, Engine, Extern, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
+};
 
 /// Limits applied to every mod.
 #[derive(Clone, Copy, Debug)]

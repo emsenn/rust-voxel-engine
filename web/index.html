@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>rust-voxel-engine</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="crosshair" aria-hidden="true"></div>
+
+  <pre id="stats" class="panel"></pre>
+
+  <section id="mods" class="panel">
+    <h2>Mods</h2>
+    <ul id="mod-list"></ul>
+    <p class="hint">Drop a <code>.wasm</code> file on the page to load a mod.</p>
+  </section>
+
+  <div id="announce" role="status"></div>
+  <ol id="log" class="panel" aria-label="Log"></ol>
+  <div id="hotbar" role="listbox" aria-label="Blocks"></div>
+
+  <div id="start" class="panel">
+    <strong>Click to play</strong>
+    <span>WASD move · Space / Q up and down · Shift fast</span>
+    <span>Left click break · Right click place · 1–9 or wheel choose a block · Esc release the mouse</span>
+  </div>
+  <div id="fatal" class="panel" hidden></div>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

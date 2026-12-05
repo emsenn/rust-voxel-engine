@@ -92,7 +92,7 @@ impl Generator {
         for tz in origin.z - CROWN_RADIUS..origin.z + CHUNK_SIZE + CROWN_RADIUS {
             for tx in origin.x - CROWN_RADIUS..origin.x + CHUNK_SIZE + CROWN_RADIUS {
                 let roll = hash(self.seed ^ 0x7ee5, tx, tz);
-                if roll % 90 != 0 {
+                if !roll.is_multiple_of(150) {
                     continue;
                 }
                 let h = self.height(tx, tz);

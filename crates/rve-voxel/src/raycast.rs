@@ -14,12 +14,7 @@ pub struct RayHit {
 /// is true, visiting every block the ray passes through exactly once.
 ///
 /// `dir` does not need to be normalised; `max_distance` is in blocks.
-pub fn raycast(
-    origin: Vec3,
-    dir: Vec3,
-    max_distance: f32,
-    mut stops: impl FnMut(BlockPos) -> bool,
-) -> Option<RayHit> {
+pub fn raycast(origin: Vec3, dir: Vec3, max_distance: f32, mut stops: impl FnMut(BlockPos) -> bool) -> Option<RayHit> {
     let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     if len == 0.0 || !len.is_finite() {
         return None;

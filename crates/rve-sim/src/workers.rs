@@ -36,7 +36,11 @@ impl Actor for WorldGen {
 pub enum MesherMsg {
     /// The block table changed. Always sent before any job that uses it.
     Registry(Vec<BlockDef>),
-    Mesh { pos: ChunkPos, revision: u32, chunk: PaddedChunk },
+    Mesh {
+        pos: ChunkPos,
+        revision: u32,
+        chunk: PaddedChunk,
+    },
 }
 
 /// Turns chunk snapshots into geometry.
