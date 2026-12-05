@@ -12,4 +12,6 @@ rve-sim.workspace = true
 wasmi.workspace = true
 
 [dev-dependencies]
+rve-actor.workspace = true
+rve-voxel.workspace = true
 wat.workspace = true

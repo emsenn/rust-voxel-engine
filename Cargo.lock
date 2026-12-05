@@ -430,6 +430,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "faulty"
+version = "0.1.0"
+dependencies = [
+ "rve-mod",
+]
+
+[[package]]
 name = "fireworks"
 version = "0.1.0"
 dependencies = [
@@ -1034,8 +1041,10 @@ dependencies = [
 name = "rve-mod-wasmi"
 version = "0.1.0"
 dependencies = [
+ "rve-actor",
  "rve-protocol",
  "rve-sim",
+ "rve-voxel",
  "wasmi",
  "wat",
 ]

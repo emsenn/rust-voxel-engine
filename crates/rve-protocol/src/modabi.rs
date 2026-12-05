@@ -20,11 +20,11 @@
 //! | import | signature | purpose |
 //! |---|---|---|
 //! | `send` | `(ptr: i32, len: i32)` | queues one encoded [`ModCommand`] |
-//! | `call` | `(ptr: i32, len: i32, out: i32, cap: i32) -> i32` | answers one encoded [`ModCall`] now |
+//! | `call` | `(ptr: i32, len: i32) -> i32` | answers one encoded [`ModCall`] now; returns the reply's length |
+//! | `reply` | `(out: i32)` | copies the encoded [`ModReply`] of the last `call` to `out` |
 //!
-//! `call` writes the encoded [`ModReply`] to `out` when it fits in `cap`
-//! bytes, and always returns the reply's length, so a caller whose buffer was
-//! too small can retry with a bigger one.
+//! The engine copies what `send` and `call` point at before returning, so
+//! the mod may free or reuse the buffers immediately.
 //!
 //! Commands are *deferred*: every mod handling events in a tick sees the same
 //! world, and the queued commands are applied afterwards in a fixed order.
@@ -40,7 +40,7 @@ use crate::{BlockDef, BlockId, BlockPos, LogLevel, Vec3};
 /// Version of the binary interface described in the module documentation.
 pub const ABI_VERSION: u32 = 1;
 
-/// Name of the wasm import module that provides `send` and `call`.
+/// Name of the wasm import module that provides `send`, `call` and `reply`.
 pub const IMPORT_MODULE: &str = "rve";
 
 /// Who changed something in the world.

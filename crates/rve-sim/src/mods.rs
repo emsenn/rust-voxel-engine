@@ -46,8 +46,8 @@ impl std::fmt::Display for ModError {
 
 impl std::error::Error for ModError {}
 
-/// The engine as seen from inside a mod's event handler: the two imports of
-/// the binary interface in [`rve_protocol::modabi`].
+/// The engine as seen from inside a mod's event handler, mirroring the
+/// imports of the binary interface in [`rve_protocol::modabi`].
 pub trait ModHostApi {
     /// Queues an encoded [`ModCommand`].
     fn send(&mut self, command: &[u8]);
@@ -225,15 +225,24 @@ impl ModHost {
                 result = Err(ModError("sent too much in one handler".into()));
             }
             let commands: Result<Vec<ModCommand>, _> = sent.iter().map(|bytes| decode(bytes)).collect();
+            let commands = commands.map_err(|_| ModError("sent a malformed command".into()));
             let commands = match (result, commands) {
                 (Ok(()), Ok(commands)) => commands,
-                (Ok(()), Err(_)) => {
-                    self.crashed(world, index, ModError("sent a malformed command".into()), tick);
+                (Ok(()), Err(error)) => {
+                    self.crashed(world, index, error, tick);
                     continue;
                 }
                 // A handler that fails has no effect: what it queued before
-                // failing is discarded.
-                (Err(error), _) => {
+                // failing is discarded, except for its log lines, which are
+                // how a panic message gets out.
+                (Err(error), commands) => {
+                    let name = self.mods[index].name.clone();
+                    let mut outbox = world.resource_mut::<Outbox>();
+                    for command in commands.into_iter().flatten() {
+                        if let ModCommand::Log { level, text } = command {
+                            outbox.broadcast(SimToClient::Log { source: name.clone(), level, text: truncate(text) });
+                        }
+                    }
                     self.crashed(world, index, error, tick);
                     continue;
                 }

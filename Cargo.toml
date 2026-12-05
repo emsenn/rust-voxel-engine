@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "mods/*", "xtask"]
+members = ["crates/*", "crates/rve-mod-wasmi/tests/fixtures/*", "mods/*", "xtask"]
 # `cargo build` / `cargo test` cover the portable crates; the browser crates
 # and the mods are built for wasm32 by `cargo xtask build`.
 default-members = [
