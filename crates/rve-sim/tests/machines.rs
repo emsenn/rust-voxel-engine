@@ -5,8 +5,8 @@ mod common;
 
 use common::*;
 use rve_protocol::{
-    BlockDef, BlockId, BlockPos, Datum,
-    client::{Action, MachineInput, MachinePower},
+    BlockDef, Datum,
+    client::{Action, ClientToSim, MachineInput, MachinePower},
     modabi::{MethodDoc, ModCall, ModCommand, ModEvent, ModReply},
 };
 use rve_sim::NoMods;

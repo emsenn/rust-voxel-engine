@@ -5,6 +5,7 @@ use js_sys::{Array, Promise, Uint8Array};
 use rve_actor::Addr;
 use rve_sim::store::{StoreMsg, StoreReply};
 use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
 
 #[wasm_bindgen]
 extern "C" {
@@ -58,12 +59,16 @@ pub fn address(store: JsStore, reply: Addr<StoreReply>) -> Addr<StoreMsg> {
 
 /// Runs `then` with what the promise resolves to, or reports why it failed.
 fn settle(promise: &Promise, reply: Addr<StoreReply>, then: impl FnOnce(JsValue) + 'static) {
-    let resolved = Closure::once_into_js(then);
-    let rejected = Closure::once_into_js(move |error: JsValue| {
-        let reason = error
-            .dyn_ref::<js_sys::Error>()
-            .map_or_else(|| format!("{error:?}"), |error| String::from(error.message()));
-        reply.send(StoreReply::Failed { reason });
+    let future = JsFuture::from(promise.clone());
+    wasm_bindgen_futures::spawn_local(async move {
+        match future.await {
+            Ok(value) => then(value),
+            Err(error) => {
+                let reason = error
+                    .dyn_ref::<js_sys::Error>()
+                    .map_or_else(|| format!("{error:?}"), |error| String::from(error.message()));
+                reply.send(StoreReply::Failed { reason });
+            }
+        }
     });
-    let _ = promise.then2(resolved.unchecked_ref(), rejected.unchecked_ref());
 }

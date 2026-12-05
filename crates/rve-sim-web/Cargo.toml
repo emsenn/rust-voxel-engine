@@ -16,6 +16,7 @@ rve-voxel.workspace = true
 rve-sim.workspace = true
 rve-mod-wasmi.workspace = true
 wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
 js-sys.workspace = true
 console_error_panic_hook.workspace = true
 web-sys = { workspace = true, features = ["DedicatedWorkerGlobalScope", "ErrorEvent", "MessageEvent", "Performance", "Worker", "WorkerGlobalScope", "WorkerOptions", "WorkerType", "console"] }

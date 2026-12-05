@@ -7,7 +7,7 @@ use common::*;
 use rve_protocol::{
     BlockDef, BlockId, Bytes, LogLevel,
     client::{Action, ClientToSim, MachineInput, SimToClient},
-    modabi::{ModCall, ModCommand, ModEvent, ModReply},
+    modabi::{ModCall, ModCommand, ModEvent, ModReply, Topics},
 };
 use rve_sim::{NoMods, store::Shelf};
 use rve_voxel::core;
@@ -20,6 +20,7 @@ fn a_world_is_as_it_was_left() {
     player.place(core::GRANITE);
     let wall = player.ground.offset(0, 1, 0);
     player.click(3.0, Action::Break, false);
+    player.below(); // tells the simulation where the player stands
     let eye = player.eye;
     let tick = last_snapshot(&player.harness.ticks(1)).tick;
     player.harness.save();
@@ -55,7 +56,7 @@ fn machines_keep_their_disks_and_turtles_their_cargo() {
     terminal.enter(&mut player, "label Digger");
     assert_eq!(terminal.enter(&mut player, "(turtle/dig :down)"), format!("{:?}", "core:grass"));
     assert_eq!(terminal.enter(&mut player, "(turtle/down)"), "true");
-    assert_eq!(terminal.enter(&mut player, "(turtle/right)"), "true");
+    assert_eq!(terminal.enter(&mut player, "(turtle/right)"), ":east");
     let id = terminal.machine;
     let ground = player.ground;
     let eye = player.eye;
@@ -116,6 +117,9 @@ fn mods_get_their_storage_back() {
 fn gem() -> Handler {
     let mut placed = false;
     Box::new(move |event, api| {
+        if let ModEvent::Start { .. } = event {
+            api.send(ModCommand::Subscribe(Topics::TICK));
+        }
         if let ModEvent::Tick { .. } = event
             && !placed
             && let Some(spot) = api.spot_above_ground()
@@ -215,6 +219,7 @@ fn a_damaged_save_costs_what_was_damaged_and_no_more() {
     let shelf = Shelf::default();
     let mut player = Player::of(Harness::on(&shelf, NoMods));
     player.place(core::COMPUTER);
+    player.below();
     player.harness.save();
     let (eye, ground) = (player.eye, player.ground);
     drop(player);
