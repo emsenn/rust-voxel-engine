@@ -251,14 +251,16 @@ the devices it provides.
 
 ## Known limits
 
-- Machines are not saved. A machine's disk lasts as long as its block and
-  the page; breaking the block destroys the disk and, for a turtle, its
-  inventory.
+- A machine's disk, label, place and cargo are saved with the world; its
+  memory is not. When the world is opened again, a machine that was on
+  starts from its disk, as after a power cut: put what should survive in
+  a file, and what should resume in `/startup.lisp`. Breaking the block
+  destroys the disk and, for a turtle, its cargo.
 - A world runs at most 256 machines.
 - Turtles need no fuel and players have no inventory: this is the
   programming model, not yet an economy.
-- Machines keep running wherever they are, because the chunks they stand
-  in stay loaded.
+- Machines keep running wherever they are: each keeps the chunks around
+  it loaded, players or no players.
 - The radio is the only way for machines to talk to each other, and a
   machine cannot be used as a device by its neighbour.
 - Text only: no graphics mode and no sound.

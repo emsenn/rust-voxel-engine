@@ -83,7 +83,7 @@ What survives what:
 |---|---|---|---|
 | The mod's own memory | no | no | no |
 | Subscriptions, watches, listens, timers | no | no | no |
-| [Storage](#13-storage) | yes | yes | yes, until the session ends |
+| [Storage](#13-storage) | yes | yes | yes, and it is saved with the world |
 | Blocks it registered | yes | yes | yes |
 | Entities it spawned | yes | yes | yes |
 | Device registrations | yes | no (register again in `Start`) | no |
@@ -310,6 +310,12 @@ id and updates the definition, so a mod registers its blocks in every
 `Start`. Blocks are never unregistered: when a mod is unloaded its blocks
 stay in the world and in the table.
 
+A saved world records its blocks by name. When it is opened again a mod's
+block may well get another id than last time, and a mod should not store
+ids, only names. Blocks whose mod has not been loaded yet stand in the
+world as plain placeholders under their name, and become themselves again
+when the mod registers them.
+
 **Interactive blocks.** When a player right-clicks while aiming at a block
 whose definition is `interactive`, nothing is placed. Instead `BlockUsed` is
 delivered to the mods that watch the block (or subscribe to `BLOCKS`).
@@ -387,8 +393,11 @@ Each mod has a private key–value store, kept by the host under the mod's id.
 - `StorageSet` is a command: it takes effect when the handler returns, and
   not at all if the handler fails. `StorageGet` in the same handler still
   returns the old value.
-- Storage survives crashes, reloads and unloading. It lasts as long as the
-  simulation runs; nothing is written to disk yet.
+- Storage survives crashes, reloads and unloading, and it is saved with
+  the world: a mod loaded into a world it has been in before finds what
+  it stored there. It is the only thing a mod keeps between sessions;
+  timers, subscriptions and device registrations are set up again in
+  `Start`.
 
 Because writes commit with the handler, a pattern like "read a counter, add
 one, store it" is safe against crashes in between.
@@ -723,8 +732,8 @@ for it are rejected for lacking a manifest.
 
 ## 21. Known gaps
 
-- Storage is kept in memory. It lasts for the session, not across page
-  loads.
+- A world remembers what its mods stored and the blocks they placed, but
+  not which mods it had. Whoever opens the world loads them again.
 - Timers cannot be cancelled.
 - There are no events for chunks loading and unloading, and no way to ask
   whether a position is loaded other than reading it.

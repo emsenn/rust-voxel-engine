@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Lint (native)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Lint (browser and mods)
+        run: >
+          cargo clippy --target wasm32-unknown-unknown
+          -p rve-client-web -p rve-sim-web -p rve-jobs-web -p fireworks -p tnt
+          -- -D warnings
+
+      - name: Test
+        run: cargo test
+
+      # Must match the wasm-bindgen version pinned in Cargo.toml and xtask.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+
+      - name: Build for the browser
+        run: cargo xtask build

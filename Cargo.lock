@@ -1038,6 +1038,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rve-jobs-web"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "js-sys",
+ "rve-voxel",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "rve-lisp"
 version = "0.1.0"
 dependencies = [

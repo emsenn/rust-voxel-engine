@@ -61,9 +61,20 @@ Open <http://localhost:8080>. Click the view to capture the mouse.
 | 1–9, mouse wheel | choose a block |
 | Esc | release the mouse |
 
-The page takes a few URL parameters: `?radius=6` sets the view distance in
-chunks (2–16, default 8), `?seed=42` picks the world, and `?mods=tnt` chooses
-which bundled mods load at start (`none` for none).
+The world is saved in the browser as you play, every few seconds: reload the
+page and it is as you left it, with you where you stood. Each seed is a
+world of its own.
+
+The page takes a few URL parameters:
+
+| Parameter | Meaning |
+|---|---|
+| `?seed=42` | Which world. |
+| `?reset` | Forget what was saved of this world and start it afresh. |
+| `?save=off` | Do not keep this world. |
+| `?radius=6` | View distance in chunks (2–16, default 8). |
+| `?workers=2` | How many terrain workers to start. By default, as many as leave a processor for the page and one for the simulation, up to six. `0` makes terrain in the simulation's own worker. |
+| `?mods=tnt` | Which bundled mods load at start (`none` for none). |
 
 The two bundled mods load automatically. *fireworks* puts three launch pads
 in front of you; place more launcher blocks to add to the show. *tnt* adds a
@@ -102,20 +113,20 @@ simulation actor, game state lives in an **ECS**. Mods and in-game programs
 are guests, each in its own metered sandbox.
 
 ```
- main thread                      simulation worker
-┌───────────────────┐            ┌──────────────────────────────────────────────┐
-│ client            │ ClientToSim│ Sim actor                                    │
-│  input, camera    ├───────────►│ ┌──────────────────────────────────────────┐ │
-│  wgpu renderer    │◄───────────┤ │ ECS world                                │ │
-│  page: HUD,       │ SimToClient│ │  terrain · players · entities · calendar │ │
-│  terminal overlay │            │ │  machines ── device bus ──┐              │ │
-└───────────────────┘            │ └───────▲───────────────────┼──────────────┘ │
-     postMessage,                │  events │ commands          │ device calls   │
-     buffers transferred         │ ┌───────┴───────────────────▼──────────────┐ │
-                                 │ │ mod host: fireworks.wasm  tnt.wasm  …    │ │
-                                 │ └──────────────────────────────────────────┘ │
-                                 │ WorldGen actor            Mesher actor       │
-                                 └──────────────────────────────────────────────┘
+ main thread                  simulation worker                          terrain workers
+┌───────────────────┐        ┌──────────────────────────────────────┐   ┌──────────────┐
+│ client            │ Client │ Sim actor                            │   │ generate     │
+│  input, camera    │ ToSim  │ ┌──────────────────────────────────┐ │Job│ mesh         │
+│  wgpu renderer    ├───────►│ │ ECS world, one subsystem each:   │ ├──►│              │
+│  page: HUD,       │◄───────┤ │  terrain · players · bodies ·    │ │◄──┤  × spare     │
+│  terminal overlay │ SimTo  │ │  loose blocks · machines · mods  │ │Done│   processors │
+└───────────────────┘ Client │ └──────▲──────────────┬────────────┘ │   └──────────────┘
+     postMessage,            │ events │ commands     │ device calls │
+     buffers transferred     │ ┌──────┴──────────────▼────────────┐ │   ┌──────────────┐
+                             │ │ mod host: fireworks.wasm tnt.wasm│ │   │ store        │
+                             │ └──────────────────────────────────┘ ├──►│  IndexedDB   │
+                             └──────────────────────────────────────┘◄──┤              │
+                                                                        └──────────────┘
 ```
 
 - **Messages are the only interface.** Everything that crosses a boundary
@@ -137,13 +148,22 @@ are guests, each in its own metered sandbox.
   are counted in instructions, never time, so a guest is cut off at the
   same point on every computer.
 
-One tick, twenty times a second: **input** (client messages), **mods**
-(each handles its events; changes are queued), **simulate** (queued changes
-are applied, machines run, loose blocks fall, entities move, chunks stream,
-snapshots go out).
+- **The simulation is assembled from subsystems** (terrain, players,
+  bodies, machines, mods, …), each a module that installs its own state
+  and systems and talks to the others only through ECS messages. A tick,
+  twenty times a second, is a fixed list of steps: input, mods, commands,
+  machines, blocks, bodies, terrain, publish. Each is timed, and the page
+  shows which cost the most.
+- **Heavy work leaves the simulation's thread.** Generating and meshing
+  chunks are pure functions packaged as jobs; in the browser a pool of
+  workers does them, so ticks never wait for terrain.
+- **The world is kept in a store** the simulation reaches by message:
+  IndexedDB in the browser, a map in tests. Each subsystem owns its own
+  versioned records, and a save is one consistent moment of the world.
 
 [docs/architecture.md](docs/architecture.md) is the full account: the
-layers, the three sandboxes, determinism, and how to extend the engine.
+layers, the subsystems and the tick, saving, the three sandboxes,
+determinism, and how to extend the engine.
 
 ### Crates
 
@@ -151,17 +171,18 @@ layers, the three sandboxes, determinism, and how to extend the engine.
 |---|---|
 | `rve-protocol` | Wire types: client ↔ simulation messages, the mod interface, the calendar. `no_std`. |
 | `rve-actor` | Actor kernel: mailboxes, addresses, cooperative scheduler. |
-| `rve-voxel` | Chunks, block registry, greedy mesher with ambient occlusion, terrain generator (climate, strata, ore), ray casting. |
+| `rve-voxel` | Chunks, block registry, greedy mesher with ambient occlusion, terrain generator (climate, strata, ore), ray casting; generation and meshing as jobs. |
 | `rve-lisp` | The machines' language: a metered, memory-bounded, resumable Lisp with processes. Knows nothing about games. |
 | `rve-machine` | The in-game computer: processor, terminal, file system, device bus, and its system software in Lisp. Knows nothing about voxels. |
-| `rve-sim` | The simulation: ECS world, chunk streaming, mod host, machines in the world. Platform-independent. |
+| `rve-sim` | The simulation: an ECS world assembled from subsystems, chunk streaming, saving, mod host, machines in the world. Platform-independent. |
 | `rve-mod` | SDK for writing mods. |
 | `rve-mod-wasmi` | The mod runtime: an interpreter with CPU and memory limits, used natively and in the browser. |
-| `rve-sim-web` | Hosts the simulation in a Web Worker. |
+| `rve-sim-web` | Hosts the simulation in a Web Worker, with its store and its pool of terrain workers. |
+| `rve-jobs-web` | A terrain worker: generates and meshes chunks in a Web Worker of its own. |
 | `rve-client-web` | Main thread: renderer, input, events for the page. |
 | `mods/*` | Example mods. |
 | `xtask` | `cargo xtask build`, `cargo xtask serve`. |
-| `web/` | The page: HTML, the HUD, the terminal, the worker bootstrap. |
+| `web/` | The page: HTML, the HUD, the terminal, the worker bootstraps, the IndexedDB store. |
 
 ## Writing a mod
 
@@ -301,27 +322,40 @@ runs everything that does not need a browser: unit tests for the voxel
 algorithms and the actor kernel; tests of the Lisp and of a whole machine
 driven through its keyboard and screen; black-box tests that drive the
 simulation through its message interface, including placing a turtle and
-typing at its terminal; and end-to-end tests that compile the example mods
+typing at its terminal, and closing a world and opening it again; and
+end-to-end tests that compile the example mods
 to WebAssembly and run them against a real simulation (these need the
 `wasm32-unknown-unknown` target). One of them goes all the way: keystrokes
 reach a Lisp machine, whose device call reaches a WebAssembly mod, which
 blows a crater.
 
 ```bash
-cargo clippy --workspace --all-targets --exclude rve-client-web --exclude rve-sim-web
+cargo clippy --all-targets -- -D warnings
 ```
 
 ```bash
-cargo clippy -p rve-client-web -p rve-sim-web --target wasm32-unknown-unknown
+cargo clippy --target wasm32-unknown-unknown -p rve-client-web -p rve-sim-web -p rve-jobs-web -p fireworks -p tnt -- -D warnings
 ```
 
-The browser crates and the page have no automated tests yet.
+```bash
+cargo run --release -p rve-sim --example profile
+```
+
+measures what the engine spends its time on: generating and meshing
+chunks, reading blocks, the ticks while a world streams in, and a room
+full of busy machines. Run it before and after a change that claims to
+make something faster.
+
+`.github/workflows/ci.yml` runs the formatter, both lints, the tests and
+the browser build on every push. The browser crates and the page have no
+automated tests yet.
 
 ## Known limits
 
-- **Nothing is saved.** Edited chunks, mods' storage and machines' disks
-  are kept in memory while the page is open and lost on reload. Breaking a
-  computer destroys its disk.
+- **Saves are local and partial.** A world is kept in the browser it was
+  played in, with no export. Entities in flight, the memory of running
+  machines (they restart from their disks) and which mods were loaded are
+  not saved. Breaking a computer destroys its disk.
 - **No survival game yet.** The player flies, has no inventory and breaks
   blocks at once; turtles need no fuel. Hardness, climate, seasons and ore
   are in the world for mods and machines to build on, but nothing yet makes
@@ -338,9 +372,6 @@ The browser crates and the page have no automated tests yet.
 - **Nobody approves a mod's permissions.** A mod gets what its manifest asks
   for unless the embedder's policy says otherwise; the page shows them but
   does not ask.
-- **Terrain generation and meshing share the simulation's worker.** They are
-  separate actors so they can move to a worker pool, but that is not done.
-  Deep chunks are stored uncompressed.
 - **Machines are text only**, at most 256 to a world, and talk to each
   other only by radio. See [docs/machines.md](docs/machines.md#known-limits).
 - **The mod interface is version 2 and will change.** `docs/mod-api.md`

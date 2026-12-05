@@ -17,7 +17,7 @@ fn a_world_is_as_it_was_left() {
     let shelf = Shelf::default();
     let mut player = Player::of(Harness::on(&shelf, NoMods));
     assert!(shelf.is_empty(), "nothing is written before a save is due");
-    player.place(core::BRICK);
+    player.place(core::GRANITE);
     let wall = player.ground.offset(0, 1, 0);
     player.click(3.0, Action::Break, false);
     let eye = player.eye;
@@ -32,7 +32,7 @@ fn a_world_is_as_it_was_left() {
     assert_eq!(spawn_point(&msgs), eye, "the player is back where they stood");
     assert!(last_snapshot(&msgs).tick > tick, "time went on from where it stopped");
     let mut player = Player { harness, eye, ground: wall.offset(0, -1, 0) };
-    assert_eq!(player.below(), (wall, core::BRICK));
+    assert_eq!(player.below(), (wall, core::GRANITE));
     player.eye[0] += 3.0;
     assert_eq!(player.below().0, wall.offset(3, -2, 0), "the hole is still there");
 }
@@ -40,7 +40,7 @@ fn a_world_is_as_it_was_left() {
 #[test]
 fn nothing_is_kept_without_a_store() {
     let mut player = Player::new(NoMods);
-    player.place(core::BRICK);
+    player.place(core::GRANITE);
     let msgs = player.harness.save();
     assert!(msgs.iter().all(|msg| !matches!(msg, SimToClient::Log { level: LogLevel::Error, .. })));
 }
@@ -190,7 +190,7 @@ fn last_target(msgs: &[SimToClient]) -> rve_protocol::BlockPos {
 fn terrain_left_behind_is_put_away_and_fetched_again() {
     let shelf = Shelf::default();
     let mut player = Player::of(Harness::on(&shelf, NoMods));
-    player.place(core::BRICK);
+    player.place(core::GRANITE);
     let wall = player.ground.offset(0, 1, 0);
     let home = player.eye;
     let loaded = last_snapshot(&player.harness.ticks(1)).stats.chunks_loaded;
@@ -207,7 +207,7 @@ fn terrain_left_behind_is_put_away_and_fetched_again() {
 
     player.harness.send(ClientToSim::Pose { pos: home, dir: DOWN });
     player.harness.settle();
-    assert_eq!(player.below(), (wall, core::BRICK));
+    assert_eq!(player.below(), (wall, core::GRANITE));
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn a_damaged_save_costs_what_was_damaged_and_no_more() {
 #[test]
 fn a_store_that_fails_is_reported_and_survived() {
     let mut player = Player::of(Harness::on_broken_store(NoMods));
-    player.place(core::BRICK);
+    player.place(core::GRANITE);
     let msgs = player.harness.save();
     let msgs = [msgs, player.harness.ticks(1)].concat();
     let complaint = msgs.iter().find_map(|msg| match msg {
@@ -249,7 +249,7 @@ fn a_store_that_fails_is_reported_and_survived() {
         _ => None,
     });
     assert!(complaint.is_some_and(|text| text.contains("the disk is full")), "{complaint:?}");
-    assert_eq!(player.below().1, core::BRICK);
+    assert_eq!(player.below().1, core::GRANITE);
 }
 
 #[test]
