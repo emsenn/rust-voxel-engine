@@ -346,6 +346,21 @@ chunks, reading blocks, the ticks while a world streams in, and a room
 full of busy machines. Run it before and after a change that claims to
 make something faster.
 
+What it reported on one machine before and after the round of work that
+introduced palettes, the bitmask mesher and the column cache:
+
+| Measure | Before | After |
+|---|---|---|
+| Generating a chunk | 773 µs | 110 µs |
+| Memory per loaded chunk | 33.4 KiB | 4.6 KiB |
+| Meshing a chunk | 627 µs | 80 µs |
+| Copying a chunk and its borders for meshing | 123 µs | 52 µs |
+| Joining with view radius 4 (until settled) | 890 ms, worst tick 44 ms | 141 ms, worst tick 13 ms |
+| Joining with view radius 8 | 2838 ms, worst tick 48 ms | 533 ms, worst tick 11 ms |
+
+Reading one block got slightly slower (8 to 10 ns), the price of
+unpacking it.
+
 `.github/workflows/ci.yml` runs the formatter, both lints, the tests and
 the browser build on every push. The browser crates and the page have no
 automated tests yet.

@@ -183,10 +183,20 @@ sends jobs to an address and does not know what is behind it:
   This is what tests and the profiler use, and what a browser falls back
   to if it cannot start workers from a worker.
 - In the browser, a pool: the simulation worker starts one terrain worker
-  for each processor it can spare (`rve-jobs-web`, a module of a few
+  for each processor it can spare (`rve-jobs-web`, a module of under a
   hundred kilobytes that contains none of the simulation) and gives each
   job to the one with the fewest unfinished. Jobs and results cross as
   transferred buffers.
+
+Which worker gets a job is decided by a `Balancer` that both kinds of
+address share. Generation jobs for one column of chunks go to the same
+worker while it is not far behind the others, because a worker keeps the
+heights and climate of the columns it has worked out (`ColumnCache`, up
+to 192 stacks) and a chunk below one it already made costs
+little more than filling in its blocks. A worker's results do not depend
+on what it has cached: the golden tests in `rve-voxel/tests/golden.rs`
+pin the bytes of generated chunks and meshes, so a change that makes
+them faster cannot also make them different.
 
 A tick therefore never waits for terrain, and a world appears as fast as
 the computer has processors. The simulation keeps only a bounded number
@@ -299,6 +309,14 @@ decoration over uniform stone.
   their footing goes. Rock is harder than soil, and takes a turtle longer.
 - **Time passes.** A day is twenty minutes, a year thirty-two days in four
   seasons, and the temperature a sensor reads follows both.
+
+A loaded chunk keeps its blocks as a small **palette** of the kinds it
+contains and an index into it for each block, packed into as few bits as
+the palette needs. A chunk of one kind (air, deep rock) takes a few bytes,
+a typical surface chunk a few kilobytes, about a seventh of what a plain
+array of block ids would. The mesher works on a padded copy of a chunk
+and its neighbours' borders and finds faces a row of blocks at a time
+with bitmasks, rather than block by block.
 
 ## Determinism
 
