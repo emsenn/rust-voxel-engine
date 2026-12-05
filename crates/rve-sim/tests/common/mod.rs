@@ -9,7 +9,7 @@ use rve_actor::{Addr, System};
 use rve_protocol::{
     BlockId, BlockPos, Bytes, LogLevel,
     calendar::START_TICK,
-    client::{ClientToSim, ModStatus, SimToClient, Snapshot, Target},
+    client::{ClientToSim, ModStatus, PROTOCOL_VERSION, SimToClient, Snapshot, Target},
     decode, encode,
     modabi::{ModCall, ModCommand, ModEvent, ModReply},
 };
@@ -33,7 +33,7 @@ impl Harness {
         let sink = seen.clone();
         sim.send(SimMsg::Connect { client: 1, addr: Addr::from_fn(move |msg| sink.borrow_mut().push(msg)) });
         let harness = Self { system, sim, seen };
-        harness.send(ClientToSim::Hello { view_radius: 2 });
+        harness.send(ClientToSim::Hello { protocol: PROTOCOL_VERSION, view_radius: 2 });
         harness
     }
 

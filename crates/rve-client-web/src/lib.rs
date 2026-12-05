@@ -16,7 +16,10 @@ use renderer::{Cube, FrameStats, Renderer, Scene};
 use rve_protocol::{
     BlockDef, BlockId, Bytes, LogLevel,
     calendar::{Date, START_TICK},
-    client::{Action, ClientToSim, EntityState, MachineInput, MachinePower, ModStatus, SimStats, SimToClient, Target},
+    client::{
+        Action, ClientToSim, EntityState, MachineInput, MachinePower, ModStatus, PROTOCOL_VERSION, STEPS, SimStats,
+        SimToClient, Target,
+    },
     decode, encode,
 };
 use rve_voxel::CHUNK_SIZE;
@@ -77,7 +80,7 @@ impl Engine {
             cubes: Vec::new(),
         }));
         listen(&app)?;
-        app.borrow().send(ClientToSim::Hello { view_radius });
+        app.borrow().send(ClientToSim::Hello { protocol: PROTOCOL_VERSION, view_radius });
         Ok(Engine { app })
     }
 
@@ -213,6 +216,16 @@ impl App {
             SimToClient::Welcome { spawn, tick_millis, .. } => {
                 self.camera.pos = Vec3::from(spawn);
                 self.tick_millis = f64::from(tick_millis);
+            }
+            SimToClient::Refused { protocol } => {
+                let text = format!(
+                    "The page speaks version {PROTOCOL_VERSION} of the engine's protocol and the simulation \
+                     version {protocol}: they come from different builds. Reload the page."
+                );
+                self.emit(
+                    "log",
+                    &object(&[("source", "page".into()), ("level", "error".into()), ("text", text.into())]),
+                );
             }
             SimToClient::Registry { blocks } => {
                 let selected = self.hotbar.get(self.selected).copied();
@@ -432,6 +445,13 @@ impl App {
                 ("day", (Date(self.tick).day_of_year() as u32 + 1).into()),
                 ("hour", f64::from(Date(self.tick).hour()).into()),
                 ("tickMillis", (f64::from(sim.tick_micros) / 1000.0).into()),
+                (
+                    "steps",
+                    Array::from_iter(STEPS.iter().zip(sim.step_micros).map(|(name, micros)| {
+                        JsValue::from(Array::of2(&(*name).into(), &(f64::from(micros) / 1000.0).into()))
+                    }))
+                    .into(),
+                ),
             ]),
         );
     }

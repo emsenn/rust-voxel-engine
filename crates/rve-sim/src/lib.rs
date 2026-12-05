@@ -19,18 +19,24 @@
 //! actors in [`workers`], reached only by message so they can be moved to
 //! other threads.
 
+pub mod app;
+pub mod base;
+pub mod bodies;
 pub mod devices;
-mod ecs;
+pub mod loose;
 pub mod machines;
 pub mod manifest;
 pub mod mods;
+pub mod players;
 mod sim;
+pub mod terrain;
 pub mod workers;
 
+pub use base::ClientId;
 pub use devices::{DeviceBus, DeviceDef};
 pub use machines::Machines;
 pub use mods::{HostSlot, ModError, ModHostApi, ModInstance, ModPolicy, ModRuntime, NoMods, grant_declared};
-pub use sim::{ClientId, Sim, SimConfig, SimMsg};
+pub use sim::{Sim, SimConfig, SimMsg};
 
 /// Length of one simulation step.
 pub const TICK_MILLIS: u32 = 50;

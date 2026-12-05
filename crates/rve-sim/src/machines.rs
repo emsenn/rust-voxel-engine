@@ -30,14 +30,15 @@ use rve_machine::{Bus, Config, DeviceDoc, DeviceInfo, Machine, Power, Reply, Rom
 use rve_protocol::{
     BlockId, BlockPos, Datum, LogLevel,
     calendar::Date,
-    client::{MachineInput, MachinePower, Screen, SimToClient},
+    client::{ClientToSim, MachineInput, MachinePower, Screen, SimToClient},
 };
 use rve_voxel::{BlockRegistry, core, worldgen::Generator};
 
 use crate::{
-    ClientId,
+    app::{App, Step},
+    base::{BlockChanged, BlockUsed, Blocks, ChangeCause, ClientId, ClientLeft, Clock, FromClient, Outbox, Stats},
     devices::DeviceBus,
-    ecs::{BlockChanged, BlockUsed, Blocks, ChangeCause, Clock, Outbox, Stats, Terrain},
+    terrain::Terrain,
 };
 
 /// How far a radio message carries, in blocks.
@@ -278,12 +279,12 @@ impl Machines {
         self.units.get(&id).map(|unit| unit.body.pos)
     }
 
-    pub(crate) fn queue_input(&mut self, client: ClientId, machine: u64, input: MachineInput) {
+    fn queue_input(&mut self, client: ClientId, machine: u64, input: MachineInput) {
         self.input.push((client, machine, input));
     }
 
     /// Forgets a client that has gone.
-    pub(crate) fn disconnect(&mut self, client: ClientId) {
+    fn disconnect(&mut self, client: ClientId) {
         for unit in self.units.values_mut() {
             unit.body.viewers.retain(|viewer| *viewer != client);
         }
@@ -394,9 +395,28 @@ impl Machines {
 
 // ------------------------------------------------------------------- systems
 
+/// Adds machines to the simulation. `geology` answers what the sensors ask.
+pub fn install(app: &mut App, geology: Generator) {
+    app.world.init_resource::<Machines>();
+    app.world.insert_resource(Geology(geology));
+    app.add_systems(Step::Input, receive);
+    app.add_systems(Step::Machines, (sync, run));
+}
+
+fn receive(mut inbox: MessageReader<FromClient>, mut gone: MessageReader<ClientLeft>, mut machines: ResMut<Machines>) {
+    for &ClientLeft(client) in gone.read() {
+        machines.disconnect(client);
+    }
+    for FromClient { client, msg } in inbox.read() {
+        if let ClientToSim::Machine { machine, input } = msg {
+            machines.queue_input(*client, *machine, input.clone());
+        }
+    }
+}
+
 /// Keeps the set of machines in step with the blocks of the world, and
 /// applies what players did at terminals.
-pub(crate) fn sync(
+fn sync(
     mut machines: ResMut<Machines>,
     mut changed: MessageReader<BlockChanged>,
     mut used: MessageReader<BlockUsed>,
@@ -424,7 +444,7 @@ pub(crate) fn sync(
 }
 
 /// Runs every machine for one tick.
-pub(crate) fn run(
+fn run(
     mut machines: ResMut<Machines>,
     mut terrain: ResMut<Terrain>,
     mut devices: ResMut<DeviceBus>,

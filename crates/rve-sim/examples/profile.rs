@@ -12,7 +12,7 @@ use std::{cell::RefCell, rc::Rc, time::Instant};
 use rve_actor::{Addr, System};
 use rve_protocol::{
     BlockId,
-    client::{Action, ClientToSim, MachineInput, SimToClient},
+    client::{Action, ClientToSim, MachineInput, PROTOCOL_VERSION, SimToClient},
 };
 use rve_sim::{NoMods, Sim, SimConfig, SimMsg};
 use rve_voxel::{
@@ -92,7 +92,10 @@ fn main() {
         let seen = Rc::new(RefCell::new(Vec::new()));
         let sink = seen.clone();
         sim.send(SimMsg::Connect { client: 1, addr: Addr::from_fn(move |msg| sink.borrow_mut().push(msg)) });
-        sim.send(SimMsg::FromClient { client: 1, msg: ClientToSim::Hello { view_radius: radius } });
+        sim.send(SimMsg::FromClient {
+            client: 1,
+            msg: ClientToSim::Hello { protocol: PROTOCOL_VERSION, view_radius: radius },
+        });
         let start = Instant::now();
         let (mut ticks, mut meshes, mut mesh_bytes, mut loaded, mut worst) = (0, 0, 0usize, 0, 0.0f64);
         loop {

@@ -16,7 +16,7 @@ use bevy_ecs::prelude::*;
 use rustc_hash::FxHashMap;
 use rve_protocol::{BlockId, BlockPos, Datum, modabi::MethodDoc};
 
-use crate::ecs::ModId;
+use crate::{app::App, base::ModId};
 
 /// Ticks a mod has to answer a device call.
 pub const TIMEOUT_TICKS: u64 = 100;
@@ -54,6 +54,10 @@ pub struct DeviceBus {
     requests: Vec<Request>,
     pending: FxHashMap<u64, Pending>,
     replies: Vec<(u64, Result<Datum, String>)>,
+}
+
+pub fn install(app: &mut App) {
+    app.world.init_resource::<DeviceBus>();
 }
 
 impl DeviceBus {

@@ -8,7 +8,10 @@ use rve_protocol::{
 
 use super::*;
 use crate::{
-    ModError, ModHostApi, ModInstance, devices::TIMEOUT_TICKS, ecs::ModRequest, manifest::module_with_manifest,
+    DeviceBus, ModError, ModHostApi, ModInstance,
+    devices::TIMEOUT_TICKS,
+    manifest::module_with_manifest,
+    mods::{ModRequest, ModRequests},
 };
 
 /// A mod with one device type. `add` sums its arguments, `sulk` never
@@ -63,11 +66,11 @@ impl ModRuntime for AdderRuntime {
 fn device_calls_reach_the_owning_mod_and_always_complete() {
     let mut sim = Sim::new(SimConfig::default(), Box::new(AdderRuntime));
     let wasm = module_with_manifest("id = adder\nversion = 1\napi = 2\npermissions = blocks devices\n");
-    sim.world.resource_mut::<ModRequests>().0.push(ModRequest::Load { wasm });
+    sim.app.world.resource_mut::<ModRequests>().0.push(ModRequest::Load { wasm });
     sim.tick();
 
-    let block = sim.world.resource::<Blocks>().registry.id("adder:machine").expect("registered");
-    let bus = sim.world.resource::<DeviceBus>();
+    let block = sim.app.world.resource::<Blocks>().registry.id("adder:machine").expect("registered");
+    let bus = sim.app.world.resource::<DeviceBus>();
     let device = bus.device_at(block).expect("the block type is a device");
     assert_eq!((device.owner.as_str(), device.kind.as_str(), device.doc.as_str()), ("adder", "adder", "Adds numbers."));
     assert_eq!(device.methods[0].name, "add");
@@ -75,9 +78,9 @@ fn device_calls_reach_the_owning_mod_and_always_complete() {
 
     let pos = BlockPos::new(1, 2, 3);
     let request = |sim: &mut Sim, block, method: &str, args: Vec<Datum>| {
-        sim.world.resource_mut::<DeviceBus>().request(pos, block, method, args)
+        sim.app.world.resource_mut::<DeviceBus>().request(pos, block, method, args)
     };
-    let replies = |sim: &mut Sim| sim.world.resource_mut::<DeviceBus>().take_replies();
+    let replies = |sim: &mut Sim| sim.app.world.resource_mut::<DeviceBus>().take_replies();
     let failed = |reason: &str| Err::<Datum, _>(reason.to_string());
 
     // A round trip takes one mod phase. A block that is no device is
@@ -112,10 +115,10 @@ fn device_calls_reach_the_owning_mod_and_always_complete() {
 
     // Unloading the mod fails what is in flight and removes the device.
     let orphan = request(&mut sim, block, "add", vec![]);
-    sim.world.resource_mut::<ModRequests>().0.push(ModRequest::Unload { id: "adder".into() });
+    sim.app.world.resource_mut::<ModRequests>().0.push(ModRequest::Unload { id: "adder".into() });
     sim.tick();
     assert_eq!(replies(&mut sim), [(orphan, failed("the device's mod was unloaded"))]);
-    assert!(sim.world.resource::<DeviceBus>().device_at(block).is_none());
+    assert!(sim.app.world.resource::<DeviceBus>().device_at(block).is_none());
     let late = request(&mut sim, block, "add", vec![]);
     assert_eq!(replies(&mut sim), [(late, failed("not a device"))]);
 }

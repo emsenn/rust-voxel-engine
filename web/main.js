@@ -25,6 +25,12 @@ function fatal(message) {
   $('fatal').textContent = message;
 }
 
+// The steps of a tick that took long enough to mention, costliest first.
+function costliest(steps) {
+  const slow = steps.filter(([, ms]) => ms >= 0.1).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  return slow.length ? ` (${slow.map(([name, ms]) => `${name} ${ms.toFixed(1)}`).join(', ')})` : '';
+}
+
 const handlers = {
   registry(slots) {
     const bar = $('hotbar');
@@ -100,7 +106,7 @@ const handlers = {
     window.rveStats = s;
     $('stats').textContent = [
       `${s.fps} fps · ${s.backend}`,
-      `tick ${s.tickMillis.toFixed(1)} ms`,
+      `tick ${s.tickMillis.toFixed(1)} ms${costliest(s.steps)}`,
       `pos ${s.position.join(' ')}`,
       `looking at ${s.target ?? '—'}`,
       `chunks ${s.chunksDrawn}/${s.chunksMeshed} drawn · ${s.chunksLoaded} loaded`,

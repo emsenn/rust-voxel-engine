@@ -1,30 +1,24 @@
-use bevy_ecs::prelude::*;
 use rustc_hash::FxHashMap;
 use rve_actor::{Actor, Addr, Context};
 use rve_protocol::{
-    calendar::START_TICK,
     client::{ClientToSim, SimToClient},
     manifest::{Manifest, Permissions},
 };
-use rve_voxel::{BlockRegistry, Chunk, ChunkPos, mesh::MeshPalette, worldgen::Generator};
+use rve_voxel::{Chunk, ChunkPos, mesh::MeshPalette, worldgen::Generator};
 
 use crate::{
     ModRuntime,
-    devices::DeviceBus,
-    ecs::{
-        self, BlockChanged, BlockUsed, Blocks, ChunkMeta, Clock, EntityExpired, Inbox, Input, ModCommands, ModEvents,
-        ModRequests, Outbox, SpawnPoint, Stats, Terrain, Unsettled,
-    },
-    machines::{Geology, Machines},
-    mods::{ModHost, grant_declared},
+    app::App,
+    base::{self, Blocks, ClientId, ClientLeft, FromClient, Outbox, Stats},
+    bodies, devices, loose, machines,
+    mods::{self, grant_declared},
+    players,
+    terrain::{self, Terrain},
     workers::{Mesher, MesherMsg, WorldGen, WorldGenMsg},
 };
 
 #[cfg(test)]
 mod tests;
-
-/// Identifies a connected client, and the player it controls.
-pub type ClientId = u32;
 
 pub enum SimMsg {
     /// A client is reachable at `addr`. It should introduce itself with
@@ -71,10 +65,7 @@ impl Default for SimConfig {
 
 /// The simulation actor. See the [crate documentation](crate).
 pub struct Sim {
-    world: World,
-    input: Schedule,
-    simulate: Schedule,
-    mods: ModHost,
+    app: App,
     generator: Generator,
     clients: FxHashMap<ClientId, Addr<SimToClient>>,
     worldgen: Addr<WorldGenMsg>,
@@ -85,30 +76,19 @@ pub struct Sim {
 impl Sim {
     pub fn new(config: SimConfig, runtime: Box<dyn ModRuntime>) -> Self {
         let generator = Generator::new(config.seed);
-        let mut world = World::new();
-        world.insert_resource(Blocks { registry: BlockRegistry::new(), dirty: false, redefined: false });
-        world.insert_resource(SpawnPoint(generator.spawn_point()));
-        world.init_resource::<Clock>();
-        world.init_resource::<Terrain>();
-        world.init_resource::<Inbox>();
-        world.init_resource::<Outbox>();
-        world.init_resource::<ModRequests>();
-        world.init_resource::<ModCommands>();
-        world.init_resource::<ModEvents>();
-        world.init_resource::<Stats>();
-        world.init_resource::<DeviceBus>();
-        world.init_resource::<Unsettled>();
-        world.init_resource::<Machines>();
-        world.insert_resource(Geology(generator));
-        world.resource_mut::<Clock>().tick = START_TICK;
-        world.init_resource::<Messages<BlockUsed>>();
-        world.init_resource::<Messages<BlockChanged>>();
-        world.init_resource::<Messages<EntityExpired>>();
+        let mut app = App::new();
+        // The order matters where two subsystems add systems to the same
+        // step: see `App::add_systems`.
+        base::install(&mut app);
+        terrain::install(&mut app);
+        players::install(&mut app, generator.spawn_point());
+        bodies::install(&mut app);
+        loose::install(&mut app);
+        devices::install(&mut app);
+        machines::install(&mut app, generator);
+        mods::install(&mut app, runtime, config.mod_policy);
         Self {
-            world,
-            input: ecs::input_schedule(),
-            simulate: ecs::simulate_schedule(),
-            mods: ModHost::new(runtime, config.mod_policy),
+            app,
             generator,
             clients: FxHashMap::default(),
             worldgen: Addr::null(),
@@ -125,27 +105,17 @@ impl Sim {
     }
 
     fn tick(&mut self) {
-        let started = self.now_millis.as_ref().map(|now| now());
-        self.world.resource_mut::<Clock>().tick += 1;
-        // Messages written during a tick stay readable until the end of the
-        // next one, which is as long as any reader waits.
-        self.world.resource_mut::<Messages<BlockChanged>>().update();
-        self.world.resource_mut::<Messages<BlockUsed>>().update();
-        self.world.resource_mut::<Messages<EntityExpired>>().update();
-
-        self.input.run(&mut self.world);
-        self.mods.run(&mut self.world);
-        self.simulate.run(&mut self.world);
+        self.app.world.resource_mut::<base::Clock>().tick += 1;
+        let step_micros = self.app.tick(self.now_millis.as_deref());
         self.flush();
-
-        if let (Some(started), Some(now)) = (started, self.now_millis.as_ref()) {
-            self.world.resource_mut::<Stats>().tick_micros = ((now() - started) * 1000.0) as u32;
-        }
+        let mut stats = self.app.world.resource_mut::<Stats>();
+        stats.tick_micros = step_micros.iter().sum();
+        stats.step_micros = step_micros;
     }
 
     /// Delivers what the ECS queued for the outside world.
     fn flush(&mut self) {
-        let outbox = std::mem::take(&mut *self.world.resource_mut::<Outbox>());
+        let outbox = std::mem::take(&mut *self.app.world.resource_mut::<Outbox>());
         if let Some(defs) = outbox.registry {
             self.mesher.send(MesherMsg::Registry(defs));
         }
@@ -182,12 +152,13 @@ impl Actor for Sim {
     type Msg = SimMsg;
 
     fn started(&mut self, cx: &mut Context<'_, SimMsg>) {
-        let registry = &self.world.resource::<Blocks>().registry;
+        let registry = &self.app.world.resource::<Blocks>().registry;
         self.mesher = cx.spawn(Mesher { palette: MeshPalette::new(registry.defs()), reply: cx.me() });
         self.worldgen = cx.spawn(WorldGen { generator: self.generator, reply: cx.me() });
     }
 
     fn handle(&mut self, msg: SimMsg, _cx: &mut Context<'_, SimMsg>) {
+        let world = &mut self.app.world;
         match msg {
             SimMsg::Tick => self.tick(),
             SimMsg::Connect { client, addr } => {
@@ -195,41 +166,19 @@ impl Actor for Sim {
             }
             SimMsg::Disconnect { client } => {
                 self.clients.remove(&client);
-                self.world.resource_mut::<Inbox>().0.push(Input::Left(client));
+                world.write_message(ClientLeft(client));
             }
             // Client input waits for the next tick, so that everything a
             // tick sees happened "between ticks".
             SimMsg::FromClient { client, msg } => {
-                self.world.resource_mut::<Inbox>().0.push(Input::Message(client, msg));
+                world.write_message(FromClient { client, msg });
             }
-            SimMsg::Generated { pos, chunk } => {
-                let mut terrain = self.world.resource_mut::<Terrain>();
-                terrain.generating.remove(&pos);
-                // A chunk kept because it was edited wins over a fresh copy.
-                if !terrain.voxels.contains(pos) {
-                    terrain.voxels.insert(pos, chunk);
-                    terrain.meta.insert(pos, ChunkMeta::default());
-                }
-            }
+            SimMsg::Generated { pos, chunk } => world.resource_mut::<Terrain>().generated(pos, chunk),
             // Geometry is forwarded as soon as it is ready rather than on
             // the next tick: it is presentation, not game state.
             SimMsg::Meshed { pos, revision, vertices } => {
-                let mut terrain = self.world.resource_mut::<Terrain>();
-                terrain.meshing = terrain.meshing.saturating_sub(1);
-                let Some(meta) = terrain.meta.get_mut(&pos) else { return };
-                meta.meshing = false;
-                // Dropped from view while the job ran, or already outdated
-                // by a newer job: not worth sending.
-                if meta.meshed != Some(revision) {
-                    return;
-                }
-                let show = !vertices.is_empty();
-                if show || meta.shown {
-                    meta.shown = show;
-                    self.broadcast(SimToClient::ChunkMesh {
-                        pos: pos.to_array(),
-                        vertices: rve_protocol::Bytes(vertices),
-                    });
+                if let Some(msg) = world.resource_mut::<Terrain>().meshed(pos, revision, vertices) {
+                    self.broadcast(msg);
                 }
             }
         }

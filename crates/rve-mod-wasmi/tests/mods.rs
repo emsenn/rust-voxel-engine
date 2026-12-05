@@ -7,7 +7,7 @@ use rve_mod_wasmi::{Limits, WasmiRuntime};
 use rve_protocol::{
     BlockId, BlockPos, Bytes, Datum, LogLevel,
     calendar::START_TICK,
-    client::{Action, ClientToSim, MachineInput, ModStatus, SimToClient, Snapshot},
+    client::{Action, ClientToSim, MachineInput, ModStatus, PROTOCOL_VERSION, SimToClient, Snapshot},
     decode, encode,
     modabi::{ABI_VERSION, ModCall, ModCommand, ModEvent, ModReply, StartReason},
 };
@@ -50,7 +50,7 @@ impl Harness {
         let sink = seen.clone();
         sim.send(SimMsg::Connect { client: 1, addr: Addr::from_fn(move |msg| sink.borrow_mut().push(msg)) });
         let harness = Self { system, sim, seen };
-        harness.send(ClientToSim::Hello { view_radius: 2 });
+        harness.send(ClientToSim::Hello { protocol: PROTOCOL_VERSION, view_radius: 2 });
         harness
     }
 

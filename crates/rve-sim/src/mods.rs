@@ -27,25 +27,29 @@ use std::{
     rc::Rc,
 };
 
-use bevy_ecs::world::World;
+use bevy_ecs::prelude::*;
 use rustc_hash::FxHashMap;
 use rve_protocol::{
-    BlockId, Bytes, LogLevel,
+    BlockId, BlockPos, Bytes, LogLevel,
     calendar::Date,
-    client::{ModInfo, ModStatus, SimToClient},
+    client::{ClientToSim, ModInfo, ModStatus, SimToClient},
     decode, encode,
     manifest::{Manifest, Permissions},
     modabi::{ABI_VERSION, Cause, Climate, ModCall, ModCommand, ModEvent, ModReply, PlayerInfo, StartReason, Topics},
 };
 
 use crate::{
-    devices::{DeviceBus, DeviceDef},
-    ecs::{
-        Blocks, ChangeCause, Clock, Look, ModCommands, ModEvents, ModId, ModRequest, ModRequests, Outbox, Player,
-        Position, Stats, Terrain, WorldCommand, WorldEvent,
+    app::{App, Step},
+    base::{
+        BlockChanged, BlockUsed, Blocks, ChangeCause, Clock, FromClient, ModId, Outbox, PlayerJoined, PlayerLeft,
+        Position, Stats,
     },
+    bodies::{EntityExpired, Spawns},
+    devices::{DeviceBus, DeviceDef},
     machines::{Geology, RAINFALL_MM},
     manifest,
+    players::{Look, Player},
+    terrain::Terrain,
 };
 
 /// Restarts allowed before a crashing mod is switched off.
@@ -257,6 +261,94 @@ impl Storage {
             }
         }
         Ok(())
+    }
+}
+
+pub enum ModRequest {
+    Load { wasm: Vec<u8> },
+    Unload { id: String },
+}
+
+/// Mods to load and unload at the start of the next mod phase.
+#[derive(Resource, Default)]
+pub struct ModRequests(pub Vec<ModRequest>);
+
+/// Blocks mods asked to have set, queued during the mod phase and applied
+/// after it, so that every mod saw the same world.
+#[derive(Resource, Default)]
+pub struct ModCommands(pub Vec<(ModId, BlockPos, BlockId)>);
+
+/// Things that happened which mods may want to hear about.
+pub enum WorldEvent {
+    BlockChanged(BlockChanged),
+    BlockUsed(BlockUsed),
+    EntityExpired(EntityExpired),
+    PlayerJoined(u32),
+    PlayerLeft(u32),
+}
+
+#[derive(Resource, Default)]
+pub struct ModEvents(pub Vec<WorldEvent>);
+
+/// Adds the mod host to the simulation.
+pub fn install(app: &mut App, runtime: Box<dyn ModRuntime>, policy: ModPolicy) {
+    app.world.init_resource::<ModRequests>();
+    app.world.init_resource::<ModCommands>();
+    app.world.init_resource::<ModEvents>();
+    app.world.insert_non_send(ModHost::new(runtime, policy));
+    app.add_systems(Step::Input, receive);
+    app.add_systems(Step::Mods, (collect_events, run_host));
+    app.add_systems(Step::Commands, apply_commands);
+}
+
+fn receive(mut inbox: MessageReader<FromClient>, mut requests: ResMut<ModRequests>) {
+    for FromClient { msg, .. } in inbox.read() {
+        match msg {
+            ClientToSim::LoadMod { wasm } => requests.0.push(ModRequest::Load { wasm: wasm.0.clone() }),
+            ClientToSim::UnloadMod { id } => requests.0.push(ModRequest::Unload { id: id.clone() }),
+            _ => {}
+        }
+    }
+}
+
+/// Collects what happened since the last mod phase: the tail of the previous
+/// tick and the input step of this one.
+fn collect_events(
+    mut changed: MessageReader<BlockChanged>,
+    mut used: MessageReader<BlockUsed>,
+    mut expired: MessageReader<EntityExpired>,
+    mut joined: MessageReader<PlayerJoined>,
+    mut left: MessageReader<PlayerLeft>,
+    mut events: ResMut<ModEvents>,
+) {
+    events.0.extend(left.read().map(|e| WorldEvent::PlayerLeft(e.0)));
+    events.0.extend(joined.read().map(|e| WorldEvent::PlayerJoined(e.0)));
+    events.0.extend(changed.read().map(|e| WorldEvent::BlockChanged(*e)));
+    events.0.extend(used.read().map(|e| WorldEvent::BlockUsed(*e)));
+    events.0.extend(expired.read().map(|e| WorldEvent::EntityExpired(*e)));
+}
+
+/// The mod phase. The host needs the whole world, because a mod may ask
+/// about any of it while it runs.
+fn run_host(world: &mut World) {
+    let mut host = world.remove_non_send::<ModHost>().expect("installed with this system");
+    host.run(world);
+    world.insert_non_send(host);
+}
+
+fn apply_commands(
+    mut queued: ResMut<ModCommands>,
+    mut terrain: ResMut<Terrain>,
+    mut changed: MessageWriter<BlockChanged>,
+    blocks: Res<Blocks>,
+) {
+    for (module, pos, block) in queued.0.drain(..) {
+        if blocks.registry.contains(block)
+            && let Some(old) = terrain.set_block(pos, block)
+            && old != block
+        {
+            changed.write(BlockChanged { pos, old, new: block, cause: ChangeCause::Mod(module) });
+        }
     }
 }
 
@@ -550,10 +642,10 @@ impl ModHost {
                     world.resource_mut::<DeviceBus>().complete(call, slot.id, result.map_err(truncate));
                 }
                 ModCommand::SetBlock { pos, block } => {
-                    world.resource_mut::<ModCommands>().0.push((slot.id, WorldCommand::SetBlock { pos, block }));
+                    world.resource_mut::<ModCommands>().0.push((slot.id, pos, block));
                 }
                 ModCommand::Spawn(spawn) => {
-                    world.resource_mut::<ModCommands>().0.push((slot.id, WorldCommand::Spawn(spawn)));
+                    world.resource_mut::<Spawns>().0.push((slot.id, spawn));
                 }
             }
             if let Some(problem) = problem
