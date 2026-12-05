@@ -8,7 +8,8 @@ struct Globals {
     view_proj: mat4x4<f32>,
     camera: vec4<f32>,
     fog_color: vec4<f32>,
-    // x: distance where fog starts, y: where it is total, z: output gamma
+    // x: distance where fog starts, y: where it is total, z: output gamma,
+    // w: daylight
     fog: vec4<f32>,
     // direction towards the sun
     sun: vec4<f32>,
@@ -82,6 +83,8 @@ fn surface_fragment(in: Surface) -> @location(0) vec4<f32> {
     let sky = 0.5 + 0.5 * in.normal.y;
     var light = 0.36 + 0.22 * sky + 0.5 * sun;
     light *= mix(0.42, 1.0, in.light.x);
+    // Night: globals.fog.w is the daylight, from 0 to 1.
+    light *= mix(0.22, 1.0, globals.fog.w);
 
     // A little per-block variation hides the flatness of merged faces.
     let cell = floor(in.world - in.normal * 0.5);

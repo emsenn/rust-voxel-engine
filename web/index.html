@@ -22,10 +22,26 @@
   <ol id="log" class="panel" aria-label="Log"></ol>
   <div id="hotbar" role="listbox" aria-label="Blocks"></div>
 
+  <section id="terminal" class="panel" hidden aria-label="Machine terminal">
+    <header>
+      <span id="terminal-title"></span>
+      <span id="terminal-power" class="state"></span>
+      <span class="spacer"></span>
+      <button id="terminal-boot" title="Switch on, or restart. The disk is kept.">Restart</button>
+      <button id="terminal-safe" title="Restart without running /startup.lisp">Safe mode</button>
+      <button id="terminal-off" title="Switch off">Off</button>
+      <button id="terminal-close" title="Leave the terminal (Esc)">×</button>
+    </header>
+    <pre id="terminal-screen" aria-live="off"></pre>
+    <textarea id="terminal-keys" aria-label="Terminal keyboard" autocapitalize="off" autocomplete="off"
+      autocorrect="off" spellcheck="false"></textarea>
+    <p class="hint">Esc leaves · Ctrl-C stops a program · where the browser keeps a Ctrl key, Alt works too</p>
+  </section>
+
   <div id="start" class="panel">
     <strong>Click to play</strong>
     <span>WASD move · Space / Q up and down · Shift fast</span>
-    <span>Left click break · Right click place or use · 1–9 or wheel choose a block · Esc release the mouse</span>
+    <span>Left click break · Right click place or use (a computer opens its terminal) · 1–9 or wheel choose a block · Esc release the mouse</span>
   </div>
   <div id="fatal" class="panel" hidden></div>
 

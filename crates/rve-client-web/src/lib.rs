@@ -15,7 +15,8 @@ use js_sys::{Array, Function, Object, Reflect, Uint8Array};
 use renderer::{Cube, FrameStats, Renderer, Scene};
 use rve_protocol::{
     BlockDef, BlockId, Bytes, LogLevel,
-    client::{Action, ClientToSim, EntityState, ModStatus, SimStats, SimToClient, Target},
+    calendar::{Date, START_TICK},
+    client::{Action, ClientToSim, EntityState, MachineInput, MachinePower, ModStatus, SimStats, SimToClient, Target},
     decode, encode,
 };
 use rve_voxel::CHUNK_SIZE;
@@ -42,8 +43,9 @@ impl Engine {
     ///
     /// `on_event(kind, detail)` is called with things the page may want to
     /// show: `"registry"`, `"select"`, `"log"`, `"announce"`, `"mod"` (a
-    /// mod's `id`, its `state` and, once loaded, what its manifest says) and
-    /// `"stats"`.
+    /// mod's `id`, its `state` and, once loaded, what its manifest says),
+    /// `"terminal"` (the screen of the in-game machine the player is using),
+    /// `"terminal-closed"` and `"stats"`.
     pub async fn start(
         canvas: HtmlCanvasElement,
         worker: Worker,
@@ -66,6 +68,7 @@ impl Engine {
             entities: Entities::default(),
             target: None,
             sim_stats: SimStats::default(),
+            tick: START_TICK,
             tick_millis: 50.0,
             last_frame: None,
             last_pose: 0.0,
@@ -104,6 +107,24 @@ impl Engine {
     pub fn camera(&self) -> Vec<f32> {
         let camera = self.app.borrow().camera;
         vec![camera.pos.x, camera.pos.y, camera.pos.z, camera.yaw, camera.pitch]
+    }
+
+    /// Does something at the terminal of an in-game machine the player has
+    /// open. `kind` is `"key"` (with a key name such as `"enter"` or
+    /// `"ctrl-s"`), `"text"`, `"paste"`, `"boot"`, `"safe-boot"`,
+    /// `"shutdown"` or `"close"`; `text` goes with the first three.
+    pub fn machine_input(&self, machine: f64, kind: &str, text: String) {
+        let input = match kind {
+            "key" => MachineInput::Key(text),
+            "text" => MachineInput::Text(text),
+            "paste" => MachineInput::Paste(text),
+            "boot" => MachineInput::Boot { safe_mode: false },
+            "safe-boot" => MachineInput::Boot { safe_mode: true },
+            "shutdown" => MachineInput::Shutdown,
+            "close" => MachineInput::Close,
+            _ => return,
+        };
+        self.app.borrow().send(ClientToSim::Machine { machine: machine as u64, input });
     }
 
     /// Breaks the block in the crosshair, or places the selected block
@@ -153,6 +174,8 @@ struct App {
     entities: Entities,
     target: Option<Target>,
     sim_stats: SimStats,
+    /// The simulation's clock, as of the last snapshot.
+    tick: u64,
     tick_millis: f64,
     last_frame: Option<f64>,
     last_pose: f64,
@@ -222,6 +245,7 @@ impl App {
                 entities.received = now();
                 self.target = snapshot.target;
                 self.sim_stats = snapshot.stats;
+                self.tick = snapshot.tick;
             }
             SimToClient::Log { source, level, text } => {
                 let level = match level {
@@ -254,6 +278,33 @@ impl App {
                 };
                 fields.extend([("state", state.into()), ("reason", reason.into())]);
                 self.emit("mod", &object(&fields));
+            }
+            SimToClient::Terminal { machine, screen } => {
+                // The player's hands are on another keyboard now.
+                self.keys.clear();
+                let power = match screen.power {
+                    MachinePower::Off => "off",
+                    MachinePower::On => "on",
+                    MachinePower::Halted => "halted",
+                };
+                let cursor = screen.cursor.map_or(JsValue::NULL, |(x, y)| Array::of2(&x.into(), &y.into()).into());
+                self.emit(
+                    "terminal",
+                    &object(&[
+                        ("machine", (machine as f64).into()),
+                        ("width", screen.width.into()),
+                        ("height", screen.height.into()),
+                        ("text", screen.text.into()),
+                        ("colors", Uint8Array::from(screen.colors.0.as_slice()).into()),
+                        ("cursor", cursor),
+                        ("power", power.into()),
+                        ("label", screen.label.into()),
+                        ("kind", screen.kind.into()),
+                    ]),
+                );
+            }
+            SimToClient::TerminalClosed { machine } => {
+                self.emit("terminal-closed", &object(&[("machine", (machine as f64).into())]));
             }
         }
     }
@@ -333,6 +384,7 @@ impl App {
             view_distance: f32::from(self.view_radius) * CHUNK_SIZE as f32,
             cubes: &self.cubes,
             outline: self.target.map(|t| [t.pos.x, t.pos.y, t.pos.z]),
+            daylight: Date(self.tick).daylight(),
         });
 
         self.frames += 1;
@@ -375,6 +427,10 @@ impl App {
                 ("chunksPending", sim.chunks_pending.into()),
                 ("entities", sim.entities.into()),
                 ("mods", sim.mods.into()),
+                ("machines", sim.machines.into()),
+                ("season", Date(self.tick).season().name().into()),
+                ("day", (Date(self.tick).day_of_year() as u32 + 1).into()),
+                ("hour", f64::from(Date(self.tick).hour()).into()),
                 ("tickMillis", (f64::from(sim.tick_micros) / 1000.0).into()),
             ]),
         );

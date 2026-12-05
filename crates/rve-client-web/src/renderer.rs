@@ -10,6 +10,7 @@ use wgpu::util::DeviceExt;
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
 const SKY: [f32; 3] = [0.62, 0.78, 0.94];
+const NIGHT_SKY: [f32; 3] = [0.03, 0.04, 0.09];
 const FOV_Y: f32 = 70.0;
 
 #[repr(C)]
@@ -41,6 +42,8 @@ pub struct Scene<'a> {
     pub cubes: &'a [Cube],
     /// Block to draw an outline around.
     pub outline: Option<[i32; 3]>,
+    /// Brightness of the sky, from 0.0 at night to 1.0.
+    pub daylight: f32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -353,11 +356,13 @@ impl Renderer {
         let aspect = self.config.width as f32 / self.config.height as f32;
         let far = (scene.view_distance * 1.5).max(64.0);
         let view_proj = perspective(FOV_Y.to_radians(), aspect, 0.1, far) * look_to(scene.eye, scene.forward);
+        let daylight = scene.daylight.clamp(0.0, 1.0);
+        let sky = [0, 1, 2].map(|i| NIGHT_SKY[i] + (SKY[i] - NIGHT_SKY[i]) * daylight);
         let globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             camera: scene.eye.extend(1.0).to_array(),
-            fog_color: [SKY[0], SKY[1], SKY[2], 1.0],
-            fog: [scene.view_distance * 0.55, scene.view_distance * 0.98, self.gamma, 0.0],
+            fog_color: [sky[0], sky[1], sky[2], 1.0],
+            fog: [scene.view_distance * 0.55, scene.view_distance * 0.98, self.gamma, daylight],
             sun: Vec3::new(0.45, 0.8, 0.3).normalize().extend(0.0).to_array(),
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
@@ -380,7 +385,7 @@ impl Renderer {
         let mut stats = FrameStats { chunks_total: self.chunks.len() as u32, ..Default::default() };
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
-            let sky = SKY.map(|c| f64::from(c.powf(self.gamma)));
+            let sky = sky.map(|c| f64::from(c.powf(self.gamma)));
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("world"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

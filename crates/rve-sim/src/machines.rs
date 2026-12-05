@@ -671,6 +671,12 @@ fn methods(list: &[(&str, &str)]) -> Vec<(String, String)> {
     list.iter().map(|(name, help)| (name.to_string(), help.to_string())).collect()
 }
 
+/// A sensor reading, to the precision the instrument has: `steps` to the
+/// unit.
+fn reading(value: f32, steps: f64) -> Datum {
+    Datum::Float((f64::from(value) * steps).round() / steps)
+}
+
 fn position(pos: BlockPos) -> Datum {
     Datum::List(vec![pos.x.into(), pos.y.into(), pos.z.into()])
 }
@@ -690,13 +696,13 @@ impl WorldBus<'_> {
         let climate = self.generator.climate(pos.x, pos.y, pos.z);
         Ok(match method {
             "position" => position(pos),
-            "temperature" => Datum::Float(f64::from(climate.temperature + date.temperature_offset())),
-            "rainfall" => Datum::Float(f64::from(climate.rainfall * RAINFALL_MM)),
-            "light" => Datum::Float(f64::from(date.daylight())),
+            "temperature" => reading(climate.temperature + date.temperature_offset(), 10.0),
+            "rainfall" => reading(climate.rainfall * RAINFALL_MM, 1.0),
+            "light" => reading(date.daylight(), 100.0),
             "time" => Datum::Map(vec![
                 (Datum::key("year"), Datum::Int(date.year() as i64)),
                 (Datum::key("day"), Datum::Int(date.day_of_year() as i64)),
-                (Datum::key("hour"), Datum::Float(f64::from(date.hour()))),
+                (Datum::key("hour"), reading(date.hour(), 100.0)),
                 (Datum::key("season"), Datum::key(date.season().name())),
             ]),
             _ => return Err(format!("env has no method {method}")),

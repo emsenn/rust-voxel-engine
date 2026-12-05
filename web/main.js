@@ -2,6 +2,7 @@
 // the events the engine reports. Nothing here is required by the engine; a
 // different page can present the same events any way it likes.
 import init, { Engine } from './pkg/client/rve_client_web.js';
+import { Terminal } from './terminal.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -13,8 +14,11 @@ const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value));
 const radius = clamp(Number(params.get('radius') ?? 8) || 8, 2, 16);
 const seed = (Number(params.get('seed') ?? 1337) || 0) >>> 0;
 
+const clock = (hour) => `${String(Math.floor(hour)).padStart(2, '0')}:${String(Math.floor((hour % 1) * 60)).padStart(2, '0')}`;
+
 const mods = new Map(); // id -> { state, reason, name, version, description, permissions }
 let engine;
+let terminal;
 
 function fatal(message) {
   $('fatal').hidden = false;
@@ -84,6 +88,14 @@ const handlers = {
     renderMods();
   },
 
+  terminal(screen) {
+    terminal.show(screen);
+  },
+
+  'terminal-closed'({ machine }) {
+    terminal.closed(machine);
+  },
+
   stats(s) {
     window.rveStats = s;
     $('stats').textContent = [
@@ -93,7 +105,8 @@ const handlers = {
       `looking at ${s.target ?? '—'}`,
       `chunks ${s.chunksDrawn}/${s.chunksMeshed} drawn · ${s.chunksLoaded} loaded`,
       s.chunksPending ? `loading ${s.chunksPending}…` : `${(s.quadsDrawn / 1000).toFixed(1)}k quads`,
-      `entities ${s.entities} · mods ${s.mods}`,
+      `entities ${s.entities} · mods ${s.mods} · machines ${s.machines}`,
+      `${s.season}, day ${s.day} · ${clock(s.hour)}`,
     ].join('\n');
   },
 };
@@ -180,6 +193,7 @@ async function main() {
   worker.addEventListener('error', (event) => fatal(`The simulation worker failed: ${event.message ?? 'see the console'}`));
   engine = await Engine.start($('view'), worker, radius, (kind, detail) => handlers[kind]?.(detail));
   window.engine = engine; // for the console
+  terminal = new Terminal(engine, $('view'));
 
   document.addEventListener('pointerlockchange', () => {
     document.body.classList.toggle('playing', document.pointerLockElement === $('view'));
