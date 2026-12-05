@@ -15,6 +15,24 @@ pub mod core {
     pub const LOG: BlockId = BlockId(6);
     pub const LEAVES: BlockId = BlockId(7);
     pub const SNOW: BlockId = BlockId(8);
+    pub const GRAVEL: BlockId = BlockId(9);
+    pub const CLAY: BlockId = BlockId(10);
+    pub const DRY_GRASS: BlockId = BlockId(11);
+    // Rock, from the youngest layer to the oldest.
+    pub const LIMESTONE: BlockId = BlockId(12);
+    pub const SHALE: BlockId = BlockId(13);
+    pub const SLATE: BlockId = BlockId(14);
+    pub const MARBLE: BlockId = BlockId(15);
+    pub const GRANITE: BlockId = BlockId(16);
+    pub const BASALT: BlockId = BlockId(17);
+    pub const COAL_ORE: BlockId = BlockId(18);
+    pub const COPPER_ORE: BlockId = BlockId(19);
+    pub const TIN_ORE: BlockId = BlockId(20);
+    pub const IRON_ORE: BlockId = BlockId(21);
+
+    /// The kinds of rock the world is made of.
+    pub const ROCKS: [BlockId; 6] = [LIMESTONE, SHALE, SLATE, MARBLE, GRANITE, BASALT];
+    pub const ORES: [BlockId; 4] = [COAL_ORE, COPPER_ORE, TIN_ORE, IRON_ORE];
 }
 
 /// The table of block types, indexed by [`BlockId`].
@@ -43,6 +61,19 @@ impl BlockRegistry {
             BlockDef::new("core:log", [102, 76, 46]).top([156, 126, 80]),
             BlockDef::new("core:leaves", [58, 128, 50]),
             BlockDef::new("core:snow", [236, 240, 244]),
+            BlockDef::new("core:gravel", [134, 126, 118]),
+            BlockDef::new("core:clay", [158, 164, 176]),
+            BlockDef::new("core:dry_grass", [128, 104, 62]).top([176, 160, 84]),
+            BlockDef::new("core:limestone", [176, 168, 146]),
+            BlockDef::new("core:shale", [92, 88, 92]),
+            BlockDef::new("core:slate", [72, 82, 96]),
+            BlockDef::new("core:marble", [214, 212, 206]),
+            BlockDef::new("core:granite", [156, 118, 108]),
+            BlockDef::new("core:basalt", [58, 58, 64]),
+            BlockDef::new("core:coal_ore", [38, 36, 38]),
+            BlockDef::new("core:copper_ore", [176, 108, 62]),
+            BlockDef::new("core:tin_ore", [186, 190, 196]),
+            BlockDef::new("core:iron_ore", [148, 84, 64]),
         ];
         Self::from_defs(defs)
     }
