@@ -16,4 +16,4 @@ pub use chunk::{CHUNK_BITS, CHUNK_SIZE, CHUNK_VOLUME, Chunk, ChunkPos, local_ind
 pub use raycast::{RayHit, raycast};
 pub use registry::{BlockRegistry, core};
 pub use rve_protocol::{BlockDef, BlockId, BlockPos};
-pub use world::{PADDED_SIZE, PaddedChunk, VoxelWorld};
+pub use world::{PADDED_SIZE, PADDED_VOLUME, PaddedChunk, VoxelWorld};

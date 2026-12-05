@@ -177,7 +177,7 @@ impl Generator {
         }
         // Many chunks are entirely above the terrain.
         if origin.y > highest.max(SEA_LEVEL) + TREE_REACH {
-            return Chunk::Uniform(core::AIR);
+            return Chunk::filled(core::AIR);
         }
         for z in 0..N {
             for x in 0..N {
@@ -211,9 +211,7 @@ impl Generator {
             self.trees(origin, &mut blocks);
         }
 
-        let mut chunk = Chunk::Dense(blocks);
-        chunk.compact();
-        chunk
+        Chunk::from_blocks(&blocks)
     }
 
     /// Replaces rock by ore inside the veins that reach into the chunk.
@@ -409,7 +407,7 @@ mod tests {
     #[test]
     fn sky_is_air_and_depths_are_rock() {
         let generator = Generator::new(7);
-        assert_eq!(generator.generate(ChunkPos::new(0, 40, 0)), Chunk::Uniform(core::AIR));
+        assert_eq!(generator.generate(ChunkPos::new(0, 40, 0)), Chunk::filled(core::AIR));
         let deep = generator.generate(ChunkPos::new(0, -40, 0));
         assert!((0..CHUNK_VOLUME).all(|i| is_rock_or_ore(deep.get(i))));
     }
